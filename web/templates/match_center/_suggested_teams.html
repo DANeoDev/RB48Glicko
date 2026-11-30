@@ -20,6 +20,7 @@
                 <input type="hidden" name="pitch" value="{{ pitch }}">
                 <input type="hidden" name="num_teams" value="{{ num_teams or 2 }}">
                 <input type="hidden" name="rotate_pairs" value="{{ '1' if rotate_pairs else '0' }}">
+                <input type="hidden" name="include_gk" value="{{ '1' if include_gk else '0' }}">
                 <input type="hidden" name="date" value="{{ match_date }}">
                 <input type="hidden" name="engine" value="{{ active_engine }}">
                 {% for pid in selected_ids %}

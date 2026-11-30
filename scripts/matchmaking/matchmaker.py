@@ -22,14 +22,20 @@ POSITION_GROUPS = {
 }
 
 
-def _normalized_positions(player):
+def _normalized_positions(player, include_gk=False):
     positions = set()
     for position in player.get("positions", []):
         value = position.rstrip("*").strip().lower()
         for group, names in POSITION_GROUPS.items():
+            if group == "gk" and not include_gk:
+                continue
             if value in names:
                 positions.add(group)
     return positions
+
+
+def _active_position_groups(include_gk=False):
+    return ("gk", "def", "mid", "att") if include_gk else ("def", "mid", "att")
 
 
 def _load_calibrations():
@@ -75,31 +81,134 @@ def _rating_objects(ratings, player_ids, rating_type, calibrations=None):
     return converted
 
 
-def _position_penalty(team_a, team_b, players):
+def _position_penalty(team_a, team_b, players, include_gk=False):
     penalty = 0
-    for group in POSITION_GROUPS:
-        a_capable = sum(group in _normalized_positions(players[p]) for p in team_a)
-        b_capable = sum(group in _normalized_positions(players[p]) for p in team_b)
+    for group in _active_position_groups(include_gk=include_gk):
+        a_capable = sum(group in _normalized_positions(players[p], include_gk=include_gk) for p in team_a)
+        b_capable = sum(group in _normalized_positions(players[p], include_gk=include_gk) for p in team_b)
         penalty += abs(a_capable - b_capable)
 
-    # Two GK-capable players should never end up on the same team.
-    gks = [p for p in team_a + team_b if "gk" in _normalized_positions(players[p])]
-    if len(gks) >= 2:
-        a_gks = sum(p in team_a for p in gks)
-        b_gks = len(gks) - a_gks
-        if a_gks == 0 or b_gks == 0:
-            penalty += 100
+    if include_gk:
+        # Two GK-capable players should never end up on the same team.
+        gks = [p for p in team_a + team_b if "gk" in _normalized_positions(players[p], include_gk=True)]
+        if len(gks) >= 2:
+            a_gks = sum(p in team_a for p in gks)
+            b_gks = len(gks) - a_gks
+            if a_gks == 0 or b_gks == 0:
+                penalty += 100
 
     return penalty
 
 
-def _considered_positions(team, players):
-    """Assign a display-only position based on the team's composition."""
-    assigned = {}
-    counts = {group: 0 for group in POSITION_GROUPS}
+def _hf_target_counts(outfield_count):
+    scale = outfield_count / 7.0
+    return {
+        "def": 3.0 * scale,
+        "mid": 3.0 * scale,
+        "att": 1.0 * scale,
+    }
 
-    for group in ("gk", "def", "mid", "att"):
-        capable = [p for p in team if p not in assigned and group in _normalized_positions(players[p])]
+
+def _assign_hf_positions(team, players, include_gk=False):
+    """Assign outfield players toward a 3-3-1 Halbfeld formation."""
+    assigned = {}
+    counts = {"def": 0, "mid": 0, "att": 0}
+    outfield = []
+
+    for pid in team:
+        capable = _normalized_positions(players[pid], include_gk=include_gk)
+        if include_gk and "gk" in capable:
+            assigned[pid] = "GK"
+        else:
+            outfield.append(pid)
+
+    capable_players = []
+    for pid in outfield:
+        cap = [g for g in ("def", "mid", "att") if g in _normalized_positions(players[pid], include_gk=False)]
+        if not cap:
+            assigned[pid] = "Any"
+        else:
+            capable_players.append((pid, cap))
+
+    if not capable_players:
+        return assigned, counts
+
+    target = _hf_target_counts(len(capable_players))
+    capable_players.sort(key=lambda item: (len(item[1]), item[0]))
+    assigned_group = {}
+
+    for pid, cap in capable_players:
+        best_g = max(cap, key=lambda g: target[g] - counts[g])
+        assigned_group[pid] = best_g
+        counts[best_g] += 1
+
+    for _ in range(2):
+        improved = False
+        for pid, cap in capable_players:
+            if len(cap) < 2:
+                continue
+            curr_g = assigned_group[pid]
+            curr_err = sum((counts[g] - target[g]) ** 2 for g in ("def", "mid", "att"))
+            best_alt = curr_g
+            best_err = curr_err
+            for alt_g in cap:
+                if alt_g == curr_g:
+                    continue
+                counts[curr_g] -= 1
+                counts[alt_g] += 1
+                new_err = sum((counts[g] - target[g]) ** 2 for g in ("def", "mid", "att"))
+                if new_err < best_err - 1e-9:
+                    best_err = new_err
+                    best_alt = alt_g
+                counts[alt_g] -= 1
+                counts[curr_g] += 1
+            if best_alt != curr_g:
+                counts[curr_g] -= 1
+                counts[best_alt] += 1
+                assigned_group[pid] = best_alt
+                improved = True
+        if not improved:
+            break
+
+    for pid, g in assigned_group.items():
+        assigned[pid] = g.upper()
+
+    return assigned, counts
+
+
+def _hf_formation_penalty(teams, players, include_gk=False):
+    """Score how close teams are to 3-3-1 (and balanced deviations like 4-3-1 / 3-4-1 / 3-3-2)."""
+    team_counts = []
+    fit_err = 0.0
+    for team in teams:
+        _, counts = _assign_hf_positions(team, players, include_gk=include_gk)
+        total_outfield = counts["def"] + counts["mid"] + counts["att"]
+        if total_outfield > 0:
+            target = _hf_target_counts(total_outfield)
+            fit_err += sum((counts[g] - target[g]) ** 2 for g in ("def", "mid", "att"))
+        team_counts.append(counts)
+
+    balance_err = 0.0
+    if len(team_counts) >= 2:
+        for g in ("def", "mid", "att"):
+            vals = [c[g] for c in team_counts]
+            balance_err += (max(vals) - min(vals)) ** 2
+
+    return fit_err + 0.8 * balance_err
+
+
+def _considered_positions(team, players, pitch="box", include_gk=False):
+    """Assign a display-only position based on the team's composition."""
+    if pitch == "hf":
+        assigned, _ = _assign_hf_positions(team, players, include_gk=include_gk)
+        return assigned
+
+    assigned = {}
+    groups = _active_position_groups(include_gk=include_gk)
+    counts = {group: 0 for group in groups}
+
+    for group in groups:
+        capable = [p for p in team if p not in assigned and group in _normalized_positions(players[p], include_gk=include_gk)]
         if group == "gk":
             for player_id in capable:
                 assigned[player_id] = "GK"
@@ -111,7 +220,7 @@ def _considered_positions(team, players):
     for player_id in team:
         if player_id in assigned:
             continue
-        capable = _normalized_positions(players[player_id])
+        capable = _normalized_positions(players[player_id], include_gk=include_gk)
         if not capable:
             assigned[player_id] = "Any"
             continue
@@ -138,17 +247,18 @@ def _team_label(index):
     return f"Team {chr(65 + index)}" if index < 26 else f"Team {index + 1}"
 
 
-def _multi_position_penalty(teams, players):
+def _multi_position_penalty(teams, players, include_gk=False):
     if len(teams) == 2:
-        return _position_penalty(teams[0], teams[1], players)
+        return _position_penalty(teams[0], teams[1], players, include_gk=include_gk)
     penalty = 0
-    for group in POSITION_GROUPS:
-        counts = [sum(group in _normalized_positions(players[p]) for p in team) for team in teams]
+    for group in _active_position_groups(include_gk=include_gk):
+        counts = [sum(group in _normalized_positions(players[p], include_gk=include_gk) for p in team) for team in teams]
         penalty += max(counts) - min(counts)
 
-    gk_counts = [sum("gk" in _normalized_positions(players[p]) for p in team) for team in teams]
-    if sum(gk_counts) >= 2 and min(gk_counts) == 0 and max(gk_counts) >= 2:
-        penalty += 100 * sum(max(0, c - 1) for c in gk_counts)
+    if include_gk:
+        gk_counts = [sum("gk" in _normalized_positions(players[p], include_gk=True) for p in team) for team in teams]
+        if sum(gk_counts) >= 2 and min(gk_counts) == 0 and max(gk_counts) >= 2:
+            penalty += 100 * sum(max(0, c - 1) for c in gk_counts)
     return penalty
 
 
@@ -257,7 +367,16 @@ def _score(team_a, team_b, ratings, players, rating_type, calibrations=None):
     return score, rating_a, rating_b
 
 
-def _evaluate_candidate(teams, rating_objs, players, rating_type, pair_familiarity=None, rotate_pairs=False):
+def _evaluate_candidate(
+    teams,
+    rating_objs,
+    players,
+    rating_type,
+    pair_familiarity=None,
+    rotate_pairs=False,
+    pitch="box",
+    include_gk=False,
+):
     team_ratings = [
         calculate_team_rating(team, len(team), rating_objs, rating_type)
         for team in teams
@@ -269,11 +388,17 @@ def _evaluate_candidate(teams, rating_objs, players, rating_type, pair_familiari
     rating_diff = max(rating_vals) - min(rating_vals)
     rd_diff = max(rd_vals) - min(rd_vals)
     std_diff = max(std_vals) - min(std_vals)
-    pos_pen = _multi_position_penalty(teams, players)
+    pos_pen = _multi_position_penalty(teams, players, include_gk=include_gk)
     base_score = rating_diff + pos_pen * 12
 
     fam = _teams_pair_familiarity(teams, pair_familiarity) if rotate_pairs else 0.0
-    tertiary_score = 0.25 * std_diff + 0.15 * rd_diff + (fam * 40.0 if rotate_pairs else 0.0)
+    hf_pen = _hf_formation_penalty(teams, players, include_gk=include_gk) if pitch == "hf" else 0.0
+    tertiary_score = (
+        0.25 * std_diff
+        + 0.15 * rd_diff
+        + (fam * 40.0 if rotate_pairs else 0.0)
+        + (hf_pen * 3.0 if pitch == "hf" else 0.0)
+    )
     pairwise_spread = sum(
         abs(rating_vals[i] - rating_vals[j])
         for i in range(len(rating_vals))
@@ -287,6 +412,7 @@ def _evaluate_candidate(teams, rating_objs, players, rating_type, pair_familiari
         "std_diff": std_diff,
         "rd_diff": rd_diff,
         "pos_pen": pos_pen,
+        "hf_pen": hf_pen,
         "fam": fam,
         "teams": teams,
         "ratings": team_ratings,
@@ -307,6 +433,8 @@ def _generate_multi_team_candidates(
     randomizer,
     pair_familiarity=None,
     rotate_pairs=False,
+    pitch="box",
+    include_gk=False,
 ):
     n = len(shuffled)
     sizes = _balanced_team_sizes(n, num_teams)
@@ -334,7 +462,14 @@ def _generate_multi_team_candidates(
                 seen.add(key)
                 candidates.append(
                     _evaluate_candidate(
-                        teams, rating_objs, players, rating_type, pair_familiarity, rotate_pairs
+                        teams,
+                        rating_objs,
+                        players,
+                        rating_type,
+                        pair_familiarity,
+                        rotate_pairs,
+                        pitch=pitch,
+                        include_gk=include_gk,
                     )
                 )
         return candidates
@@ -350,7 +485,14 @@ def _generate_multi_team_candidates(
             idx += sz
 
         curr = _evaluate_candidate(
-            teams, rating_objs, players, rating_type, pair_familiarity, rotate_pairs
+            teams,
+            rating_objs,
+            players,
+            rating_type,
+            pair_familiarity,
+            rotate_pairs,
+            pitch=pitch,
+            include_gk=include_gk,
         )
 
         # Hill-climbing 2-player swaps across teams
@@ -363,7 +505,14 @@ def _generate_multi_team_candidates(
                         for pj in range(len(teams[tj])):
                             teams[ti][pi], teams[tj][pj] = teams[tj][pj], teams[ti][pi]
                             cand = _evaluate_candidate(
-                                teams, rating_objs, players, rating_type, pair_familiarity, rotate_pairs
+                                teams,
+                                rating_objs,
+                                players,
+                                rating_type,
+                                pair_familiarity,
+                                rotate_pairs,
+                                pitch=pitch,
+                                include_gk=include_gk,
                             )
                             cand_val = (cand["base_score"] + 0.02 * cand["tertiary_score"], cand["pairwise_spread"])
                             if cand_val < best_val:
@@ -396,7 +545,14 @@ def generate_match(
     rotate_pairs=False,
     pair_familiarity=None,
     connection=None,
+    pitch="box",
+    include_gk=False,
 ):
+    pitch = (pitch or "box").strip().lower()
+    if pitch not in ("box", "hf"):
+        pitch = "box"
+    include_gk = bool(include_gk)
+
     team_player_ids = list(dict.fromkeys(team_player_ids))
     try:
         num_teams = int(num_teams or 2)
@@ -442,6 +598,8 @@ def generate_match(
                             rating_type,
                             pair_familiarity,
                             rotate_pairs,
+                            pitch=pitch,
+                            include_gk=include_gk,
                         )
                     )
         else:
@@ -463,6 +621,8 @@ def generate_match(
                         rating_type,
                         pair_familiarity,
                         rotate_pairs,
+                        pitch=pitch,
+                        include_gk=include_gk,
                     )
                 )
     else:
@@ -475,6 +635,8 @@ def generate_match(
             randomizer,
             pair_familiarity=pair_familiarity,
             rotate_pairs=rotate_pairs,
+            pitch=pitch,
+            include_gk=include_gk,
         )
 
     if not candidates:
@@ -490,8 +652,9 @@ def generate_match(
         )
     )
 
-    pool_size = min(5 if rotate_pairs else 12, len(candidates))
-    choice = randomizer.choice(candidates[:pool_size])
+    eligible = [c for c in candidates if c["base_score"] <= best_base + tolerance]
+    pool_size = min(5 if rotate_pairs else 12, len(eligible))
+    choice = randomizer.choice(eligible[:pool_size])
     chosen_teams = choice["teams"]
     chosen_ratings = choice["ratings"]
 
@@ -503,7 +666,7 @@ def generate_match(
             "players": team_pids,
             "rating": chosen_ratings[idx],
             "rating_std": _team_rating_std(team_pids, rating_objs, rating_type),
-            "considered_positions": _considered_positions(team_pids, players),
+            "considered_positions": _considered_positions(team_pids, players, pitch=pitch, include_gk=include_gk),
         })
 
     res = {
@@ -514,6 +677,9 @@ def generate_match(
         "rd_difference": choice["rd_diff"],
         "pair_familiarity": choice["fam"],
         "rotate_pairs": bool(rotate_pairs),
+        "pitch": pitch,
+        "include_gk": include_gk,
+        "formation_penalty": choice["hf_pen"],
         "position_penalty": choice["pos_pen"],
     }
     if len(teams_payload) >= 2:

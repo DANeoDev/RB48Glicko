@@ -15,10 +15,10 @@
                     onclick="event.preventDefault(); event.stopPropagation(); toggleMatchmakerOptions();"
                     title="{{ t('match_center.options_title', 'Matchmaker-Optionen (Anzahl Teams)') }}"
                     aria-label="{{ t('match_center.options_title', 'Matchmaker-Optionen (Anzahl Teams)') }}"
-                    style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 11.5px; font-weight: 700; border-radius: 999px; cursor: pointer; {% if (num_teams and num_teams > 2) or rotate_pairs %}background: rgba(128, 222, 234, 0.16); border-color: rgba(128, 222, 234, 0.55); color: #80deea;{% endif %}"
+                    style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 11.5px; font-weight: 700; border-radius: 999px; cursor: pointer; {% if (num_teams and num_teams > 2) or rotate_pairs or include_gk or pitch == 'hf' %}background: rgba(128, 222, 234, 0.16); border-color: rgba(128, 222, 234, 0.55); color: #80deea;{% endif %}"
                 >
                     <span>⚙️</span>
-                    <span id="matchmaker-teams-badge">{{ num_teams or 2 }} Teams{% if rotate_pairs %} · 🔄{% endif %}</span>
+                    <span id="matchmaker-teams-badge">{{ num_teams or 2 }} Teams{% if pitch == 'hf' %} · HF{% endif %}{% if rotate_pairs %} · 🔄{% endif %}{% if include_gk %} · 🥅{% endif %}</span>
                 </button>
             </summary>
 
@@ -49,7 +49,7 @@
 
                 <div
                     id="matchmaker-options-panel"
-                    style="display: {% if (num_teams and num_teams > 2) or rotate_pairs %}flex{% else %}none{% endif %}; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; padding: 10px 14px; background: rgba(128, 222, 234, 0.08); border: 1px solid rgba(128, 222, 234, 0.28); border-radius: 8px;"
+                    style="display: {% if (num_teams and num_teams > 2) or rotate_pairs or include_gk %}flex{% else %}none{% endif %}; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; padding: 10px 14px; background: rgba(128, 222, 234, 0.08); border: 1px solid rgba(128, 222, 234, 0.28); border-radius: 8px;"
                 >
                     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                         <span style="font-size: 12.5px; font-weight: 700; color: #80deea;">
@@ -80,6 +80,38 @@
                             style="width: 58px; padding: 4px 8px; font-size: 12.5px; font-weight: 700; border-radius: 6px; text-align: center;"
                         >
                     </div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <label
+                            for="matchmaker-pitch"
+                            style="font-size: 12.5px; font-weight: 700; color: #80deea; margin: 0;"
+                        >
+                            🏟️ {{ t('match_center.pitch_label', 'Platzformat') }}:
+                        </label>
+                        <select
+                            name="pitch"
+                            id="matchmaker-pitch"
+                            onchange="updateMatchmakerOptionsBadge()"
+                            style="width: auto; padding: 4px 8px; font-size: 12.5px; font-weight: 600; border-radius: 6px;"
+                        >
+                            <option value="box" {% if pitch != 'hf' %}selected{% endif %}>{{ t('match_center.pitch_box', 'Box') }}</option>
+                            <option value="hf" {% if pitch == 'hf' %}selected{% endif %}>{{ t('match_center.pitch_hf', 'Halbfeld (3-3-1)') }}</option>
+                        </select>
+                    </div>
+                    <label
+                        title="{{ t('match_center.include_gk_title', 'Berücksichtigt die Torwart-Position (GK) und verteilt Torhüter auf unterschiedliche Teams. Standardmäßig aus, damit GK-Spieler als Feldspieler mitlaufen.') }}"
+                        style="display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: #ffffff; cursor: pointer; padding: 4px 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px;"
+                    >
+                        <input
+                            type="checkbox"
+                            name="include_gk"
+                            id="matchmaker-include-gk"
+                            value="1"
+                            {% if include_gk %}checked{% endif %}
+                            onchange="updateMatchmakerOptionsBadge()"
+                            style="width: auto; margin: 0; accent-color: #80deea; cursor: pointer;"
+                        >
+                        <span>🥅 {{ t('match_center.include_gk_label', 'GK verteilen') }}</span>
+                    </label>
                     <label
                         title="{{ t('match_center.rotate_pairs_title', 'Bevorzugt Spielerpaare, die relativ gesehen und besonders in jüngerer Zeit noch nicht oft im selben Team gespielt haben (nach Rating & Positionen).') }}"
                         style="display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: #ffffff; cursor: pointer; padding: 4px 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px;"
@@ -116,16 +148,23 @@
                 function updateMatchmakerOptionsBadge() {
                     var hidden = document.getElementById('matchmaker-num-teams');
                     var rotateCb = document.getElementById('matchmaker-rotate-pairs');
+                    var gkCb = document.getElementById('matchmaker-include-gk');
+                    var pitchSel = document.getElementById('matchmaker-pitch');
                     var badge = document.getElementById('matchmaker-teams-badge');
                     var toggleBtn = document.getElementById('matchmaker-options-toggle');
                     var count = hidden ? (parseInt(hidden.value, 10) || 2) : 2;
                     var rotateActive = !!(rotateCb && rotateCb.checked);
+                    var gkActive = !!(gkCb && gkCb.checked);
+                    var isHf = !!(pitchSel && pitchSel.value === 'hf');
 
                     if (badge) {
-                        badge.textContent = count + ' Teams' + (rotateActive ? ' · 🔄' : '');
+                        badge.textContent = count + ' Teams'
+                            + (isHf ? ' · HF' : '')
+                            + (rotateActive ? ' · 🔄' : '')
+                            + (gkActive ? ' · 🥅' : '');
                     }
                     if (toggleBtn) {
-                        var isCustom = (count > 2) || rotateActive;
+                        var isCustom = (count > 2) || rotateActive || gkActive || isHf;
                         toggleBtn.style.background = isCustom ? 'rgba(128, 222, 234, 0.16)' : '';
                         toggleBtn.style.borderColor = isCustom ? 'rgba(128, 222, 234, 0.55)' : '';
                         toggleBtn.style.color = isCustom ? '#80deea' : '';
@@ -186,6 +225,7 @@
                             data-player-ids="{{ current_planner_event.player_ids | tojson }}"
                             data-all-player-ids="{{ (current_planner_event.all_player_ids or current_planner_event.player_ids) | tojson }}"
                             data-event-title="{{ current_planner_event.title }}"
+                            data-pitch="{{ current_planner_event.pitch or 'box' }}"
                             onclick="return handleApplyCurrentPlannerClick(event);"
                             style="font-size: 13px; font-weight: 600; padding: 7px 14px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;"
                             title="{{ t('match_center.apply_current_tooltip', 'Wählt alle anwesenden Spieler dieses Spieltags automatisch im Matchmaker aus.') }}"
@@ -234,6 +274,13 @@
                             }
                             if (isMatched) matchedCount++;
                         });
+
+                        var pitchSel = document.getElementById('matchmaker-pitch');
+                        var evPitch = btn.getAttribute('data-pitch');
+                        if (pitchSel && (evPitch === 'box' || evPitch === 'hf')) {
+                            pitchSel.value = evPitch;
+                            updateMatchmakerOptionsBadge();
+                        }
 
                         var feedback = document.getElementById('apply-planner-feedback');
                         if (feedback) {

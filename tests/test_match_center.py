@@ -411,6 +411,84 @@ class MatchCenterFrontendTests(unittest.TestCase):
             self.assertIn("Paar-Vertrautheit:", html)
             self.assertIn('name="rotate_pairs" value="1"', html)
 
+    def test_matchmaker_gk_disabled_by_default_and_optional(self):
+        from scripts.matchmaking.matchmaker import _considered_positions, _position_penalty, generate_match
+
+        players = {
+            1: {"aliases": ["P1"], "positions": ["GK", "DEF"]},
+            2: {"aliases": ["P2"], "positions": ["GK", "DEF"]},
+            3: {"aliases": ["P3"], "positions": ["MID"]},
+            4: {"aliases": ["P4"], "positions": ["MID"]},
+        }
+        ratings = {pid: {TOTAL: {"rating": 1500.0, "rd": 80.0, "sigma": 0.06}} for pid in players}
+
+        # Default: GK is ignored
+        self.assertLess(_position_penalty([1, 2], [3, 4], players, include_gk=False), 100)
+        pos_default = _considered_positions([1, 2], players, include_gk=False)
+        self.assertEqual(pos_default[1], "DEF")
+        self.assertEqual(pos_default[2], "DEF")
+
+        # Enabled: GK is distributed across teams and assigned as GK
+        self.assertGreaterEqual(_position_penalty([1, 2], [3, 4], players, include_gk=True), 100)
+        res = generate_match([1, 2, 3, 4], players, ratings, TOTAL, seed=7, calibrations={}, include_gk=True)
+        self.assertIsNotNone(res)
+        self.assertTrue(res["include_gk"])
+        team_sets = [set(t["players"]) for t in res["teams"]]
+        self.assertFalse(any({1, 2}.issubset(ts) for ts in team_sets))
+        for team_info in res["teams"]:
+            gk_count = sum(1 for pos in team_info["considered_positions"].values() if pos == "GK")
+            self.assertEqual(gk_count, 1)
+
+    def test_matchmaker_hf_331_formation(self):
+        from collections import Counter
+        from scripts.matchmaking.matchmaker import generate_match
+
+        players = {}
+        for pid in range(1, 5):
+            players[pid] = {"aliases": [f"P{pid}"], "positions": ["DEF"]}
+        for pid in range(5, 9):
+            players[pid] = {"aliases": [f"P{pid}"], "positions": ["DEF", "MID"]}
+        for pid in range(9, 13):
+            players[pid] = {"aliases": [f"P{pid}"], "positions": ["MID", "ATT"]}
+        for pid in range(13, 15):
+            players[pid] = {"aliases": [f"P{pid}"], "positions": ["ATT"]}
+
+        ratings = {pid: {TOTAL: {"rating": 1500.0, "rd": 80.0, "sigma": 0.06}} for pid in players}
+        res = generate_match(list(players.keys()), players, ratings, TOTAL, seed=19, calibrations={}, pitch="hf")
+        self.assertIsNotNone(res)
+        self.assertEqual(res["pitch"], "hf")
+        self.assertEqual(res["formation_penalty"], 0.0)
+        for team_info in res["teams"]:
+            counts = Counter(team_info["considered_positions"].values())
+            self.assertEqual(counts["DEF"], 3)
+            self.assertEqual(counts["MID"], 3)
+            self.assertEqual(counts["ATT"], 1)
+
+        # Not a hard cap: impossible 3-3-1 (all ATT) still returns valid teams
+        all_att = {pid: {"aliases": [f"A{pid}"], "positions": ["ATT"]} for pid in range(1, 15)}
+        res_fallback = generate_match(list(all_att.keys()), all_att, ratings, TOTAL, seed=19, calibrations={}, pitch="hf")
+        self.assertIsNotNone(res_fallback)
+
+    def test_match_center_post_include_gk_and_hf(self):
+        with self.app.test_client() as client:
+            with client.session_transaction() as sess:
+                sess["user_id"] = self.user_id
+
+            resp = client.post("/match-center", data={
+                "action": "generate",
+                "mode": "total",
+                "pitch": "hf",
+                "include_gk": "1",
+                "players": ["1", "2", "3", "4"],
+            })
+            self.assertEqual(resp.status_code, 200)
+            html = resp.get_data(as_text=True)
+            self.assertIn("matchmaker-include-gk", html)
+            self.assertIn("matchmaker-pitch", html)
+            self.assertIn('value="hf" selected', html)
+            self.assertIn('name="include_gk" value="1"', html)
+            self.assertIn('name="pitch" value="hf"', html)
+
     def test_create_player_with_main_position(self):
         from scripts.database.database import get_connection
         from scripts.database.db_players import get_players

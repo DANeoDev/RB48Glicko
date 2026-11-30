@@ -526,6 +526,8 @@ def match_center():
         num_teams = max(2, min(10, num_teams))
         raw_rotate = str(request.form.get("rotate_pairs", request.args.get("rotate_pairs", ""))).strip().lower()
         rotate_pairs = raw_rotate in ("1", "true", "on", "yes")
+        raw_include_gk = str(request.form.get("include_gk", request.args.get("include_gk", ""))).strip().lower()
+        include_gk = raw_include_gk in ("1", "true", "on", "yes")
 
         raw_players = request.form.getlist("players") or request.args.getlist("players")
         if len(raw_players) == 1 and "," in raw_players[0]:
@@ -546,6 +548,10 @@ def match_center():
         is_xhr = request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.is_json
 
         current_planner_event = _get_current_planner_event_info(connection)
+        if request.method == "GET" and "pitch" not in request.args and current_planner_event and current_planner_event.get("pitch") in ("box", "hf"):
+            pitch = current_planner_event["pitch"]
+            if mode != "total":
+                rating_type = pitch
         if request.args.get("apply_current_planner") and current_planner_event and current_planner_event.get("player_ids"):
             planner_pids = (
                 current_planner_event.get("all_player_ids") or current_planner_event["player_ids"]
@@ -630,6 +636,8 @@ def match_center():
                         num_teams=num_teams,
                         rotate_pairs=rotate_pairs,
                         connection=connection,
+                        pitch=pitch,
+                        include_gk=include_gk,
                     )
                 else:
                     error = f"Für {num_teams} Teams müssen mindestens {num_teams} Spieler ausgewählt sein."
@@ -709,6 +717,7 @@ def match_center():
             pitch=pitch,
             num_teams=num_teams,
             rotate_pairs=rotate_pairs,
+            include_gk=include_gk,
             seed=seed,
             match_date=match_date,
             next_match_id=next_id,
