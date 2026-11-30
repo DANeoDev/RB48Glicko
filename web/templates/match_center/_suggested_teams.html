@@ -19,6 +19,7 @@
                 <input type="hidden" name="mode" value="{{ mode }}">
                 <input type="hidden" name="pitch" value="{{ pitch }}">
                 <input type="hidden" name="num_teams" value="{{ num_teams or 2 }}">
+                <input type="hidden" name="rotate_pairs" value="{{ '1' if rotate_pairs else '0' }}">
                 <input type="hidden" name="date" value="{{ match_date }}">
                 <input type="hidden" name="engine" value="{{ active_engine }}">
                 {% for pid in selected_ids %}
@@ -108,6 +109,16 @@
                 ⓘ
                 {{ '%.1f' | format(result.position_penalty) }}
             </span>
+
+            {% if result.rating_std_difference is defined %}
+            <br>
+            <strong>{{ t('match_center.std_rd_balance', 'Skill-Streuung (Δσ) / RD-Diff:') }}</strong>
+            {{ '%.1f' | format(result.rating_std_difference) }} / {{ '%.1f' | format(result.rd_difference) }}
+            {% if result.rotate_pairs %}
+                · <strong>{{ t('match_center.pair_familiarity_label', 'Paar-Vertrautheit:') }}</strong>
+                {{ '%.0f' | format(result.pair_familiarity * 100) }}%
+            {% endif %}
+            {% endif %}
 
         </div>
 

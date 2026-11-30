@@ -524,6 +524,8 @@ def match_center():
         except (TypeError, ValueError):
             num_teams = 2
         num_teams = max(2, min(10, num_teams))
+        raw_rotate = str(request.form.get("rotate_pairs", request.args.get("rotate_pairs", ""))).strip().lower()
+        rotate_pairs = raw_rotate in ("1", "true", "on", "yes")
 
         raw_players = request.form.getlist("players") or request.args.getlist("players")
         if len(raw_players) == 1 and "," in raw_players[0]:
@@ -619,7 +621,16 @@ def match_center():
                 except ValueError:
                     seed = None
                 if len(selected_ids) >= num_teams:
-                    result = generate_match(selected_ids, players, ratings, rating_type, seed=seed, num_teams=num_teams)
+                    result = generate_match(
+                        selected_ids,
+                        players,
+                        ratings,
+                        rating_type,
+                        seed=seed,
+                        num_teams=num_teams,
+                        rotate_pairs=rotate_pairs,
+                        connection=connection,
+                    )
                 else:
                     error = f"Für {num_teams} Teams müssen mindestens {num_teams} Spieler ausgewählt sein."
 
@@ -697,6 +708,7 @@ def match_center():
             mode=mode,
             pitch=pitch,
             num_teams=num_teams,
+            rotate_pairs=rotate_pairs,
             seed=seed,
             match_date=match_date,
             next_match_id=next_id,

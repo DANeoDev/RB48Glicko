@@ -15,10 +15,10 @@
                     onclick="event.preventDefault(); event.stopPropagation(); toggleMatchmakerOptions();"
                     title="{{ t('match_center.options_title', 'Matchmaker-Optionen (Anzahl Teams)') }}"
                     aria-label="{{ t('match_center.options_title', 'Matchmaker-Optionen (Anzahl Teams)') }}"
-                    style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 11.5px; font-weight: 700; border-radius: 999px; cursor: pointer; {% if num_teams and num_teams > 2 %}background: rgba(128, 222, 234, 0.16); border-color: rgba(128, 222, 234, 0.55); color: #80deea;{% endif %}"
+                    style="display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 11.5px; font-weight: 700; border-radius: 999px; cursor: pointer; {% if (num_teams and num_teams > 2) or rotate_pairs %}background: rgba(128, 222, 234, 0.16); border-color: rgba(128, 222, 234, 0.55); color: #80deea;{% endif %}"
                 >
                     <span>⚙️</span>
-                    <span id="matchmaker-teams-badge">{{ num_teams or 2 }} Teams</span>
+                    <span id="matchmaker-teams-badge">{{ num_teams or 2 }} Teams{% if rotate_pairs %} · 🔄{% endif %}</span>
                 </button>
             </summary>
 
@@ -49,7 +49,7 @@
 
                 <div
                     id="matchmaker-options-panel"
-                    style="display: {% if num_teams and num_teams > 2 %}flex{% else %}none{% endif %}; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; padding: 10px 14px; background: rgba(128, 222, 234, 0.08); border: 1px solid rgba(128, 222, 234, 0.28); border-radius: 8px;"
+                    style="display: {% if (num_teams and num_teams > 2) or rotate_pairs %}flex{% else %}none{% endif %}; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; padding: 10px 14px; background: rgba(128, 222, 234, 0.08); border: 1px solid rgba(128, 222, 234, 0.28); border-radius: 8px;"
                 >
                     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                         <span style="font-size: 12.5px; font-weight: 700; color: #80deea;">
@@ -80,6 +80,21 @@
                             style="width: 58px; padding: 4px 8px; font-size: 12.5px; font-weight: 700; border-radius: 6px; text-align: center;"
                         >
                     </div>
+                    <label
+                        title="{{ t('match_center.rotate_pairs_title', 'Bevorzugt Spielerpaare, die relativ gesehen und besonders in jüngerer Zeit noch nicht oft im selben Team gespielt haben (nach Rating & Positionen).') }}"
+                        style="display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; color: #ffffff; cursor: pointer; padding: 4px 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px;"
+                    >
+                        <input
+                            type="checkbox"
+                            name="rotate_pairs"
+                            id="matchmaker-rotate-pairs"
+                            value="1"
+                            {% if rotate_pairs %}checked{% endif %}
+                            onchange="updateMatchmakerOptionsBadge()"
+                            style="width: auto; margin: 0; accent-color: #80deea; cursor: pointer;"
+                        >
+                        <span>🔄 {{ t('match_center.rotate_pairs_label', 'Paar-Rotation') }}</span>
+                    </label>
                     <span class="muted" style="font-size: 11.5px;">
                         {{ t('match_center.team_count_hint', 'Standard: 2 Teams · Turniermodus: 3+ faire Teams') }}
                     </span>
@@ -98,6 +113,25 @@
                     panel.style.display = (panel.style.display === 'none' || !panel.style.display) ? 'flex' : 'none';
                 }
 
+                function updateMatchmakerOptionsBadge() {
+                    var hidden = document.getElementById('matchmaker-num-teams');
+                    var rotateCb = document.getElementById('matchmaker-rotate-pairs');
+                    var badge = document.getElementById('matchmaker-teams-badge');
+                    var toggleBtn = document.getElementById('matchmaker-options-toggle');
+                    var count = hidden ? (parseInt(hidden.value, 10) || 2) : 2;
+                    var rotateActive = !!(rotateCb && rotateCb.checked);
+
+                    if (badge) {
+                        badge.textContent = count + ' Teams' + (rotateActive ? ' · 🔄' : '');
+                    }
+                    if (toggleBtn) {
+                        var isCustom = (count > 2) || rotateActive;
+                        toggleBtn.style.background = isCustom ? 'rgba(128, 222, 234, 0.16)' : '';
+                        toggleBtn.style.borderColor = isCustom ? 'rgba(128, 222, 234, 0.55)' : '';
+                        toggleBtn.style.color = isCustom ? '#80deea' : '';
+                    }
+                }
+
                 function setMatchmakerTeamCount(val) {
                     var count = parseInt(val, 10);
                     if (isNaN(count) || count < 2) count = 2;
@@ -105,24 +139,11 @@
 
                     var hidden = document.getElementById('matchmaker-num-teams');
                     var input = document.getElementById('matchmaker-num-teams-input');
-                    var badge = document.getElementById('matchmaker-teams-badge');
-                    var toggleBtn = document.getElementById('matchmaker-options-toggle');
 
                     if (hidden) hidden.value = String(count);
                     if (input && String(input.value) !== String(count)) input.value = String(count);
-                    if (badge) badge.textContent = count + ' Teams';
 
-                    if (toggleBtn) {
-                        if (count > 2) {
-                            toggleBtn.style.background = 'rgba(128, 222, 234, 0.16)';
-                            toggleBtn.style.borderColor = 'rgba(128, 222, 234, 0.55)';
-                            toggleBtn.style.color = '#80deea';
-                        } else {
-                            toggleBtn.style.background = '';
-                            toggleBtn.style.borderColor = '';
-                            toggleBtn.style.color = '';
-                        }
-                    }
+                    updateMatchmakerOptionsBadge();
 
                     document.querySelectorAll('.matchmaker-team-preset').forEach(function(btn) {
                         var isMatch = parseInt(btn.getAttribute('data-team-count'), 10) === count;

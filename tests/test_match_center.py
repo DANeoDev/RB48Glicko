@@ -321,6 +321,96 @@ class MatchCenterFrontendTests(unittest.TestCase):
             html3 = resp3.get_data(as_text=True)
             self.assertIn("6 Spieler markiert", html3)
 
+    def test_matchmaker_standard_std_and_rd_balance(self):
+        from scripts.matchmaking.matchmaker import generate_match
+
+        players = {pid: {"aliases": [f"P{pid}"], "positions": ["MID"]} for pid in range(1, 13)}
+        spec = {
+            1: (1700.0, 60.0),
+            2: (1300.0, 60.0),
+            3: (1700.0, 240.0),
+            4: (1300.0, 240.0),
+            5: (1500.0, 60.0),
+            6: (1500.0, 60.0),
+            7: (1500.0, 60.0),
+            8: (1500.0, 60.0),
+            9: (1500.0, 240.0),
+            10: (1500.0, 240.0),
+            11: (1500.0, 240.0),
+            12: (1500.0, 240.0),
+        }
+        ratings = {
+            pid: {TOTAL: {"rating": r, "rd": rd, "sigma": 0.06}}
+            for pid, (r, rd) in spec.items()
+        }
+        res = generate_match(list(players.keys()), players, ratings, TOTAL, seed=42, calibrations={})
+        self.assertIsNotNone(res)
+        self.assertEqual(res["rating_difference"], 0.0)
+        self.assertEqual(res["rating_std_difference"], 0.0)
+        self.assertEqual(res["rd_difference"], 0.0)
+
+    def test_matchmaker_pair_rotation_time_decay(self):
+        import sqlite3
+        from datetime import datetime, timedelta
+        from scripts.matchmaking.matchmaker import _load_pair_familiarity, generate_match
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("CREATE TABLE matches (match_id INTEGER PRIMARY KEY, date TEXT)")
+            conn.execute("CREATE TABLE match_players (match_id INTEGER, player_id INTEGER, team TEXT)")
+            recent = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+            old = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d %H:%M:%S")
+            for mid in (1, 2, 3):
+                conn.execute("INSERT INTO matches (match_id, date) VALUES (?, ?)", (mid, recent))
+                for pid, team in [(1, "a"), (2, "a"), (3, "b"), (4, "b"), (5, "a"), (6, "a"), (7, "b"), (8, "b")]:
+                    conn.execute("INSERT INTO match_players (match_id, player_id, team) VALUES (?, ?, ?)", (mid, pid, team))
+            conn.execute("INSERT INTO matches (match_id, date) VALUES (4, ?)", (old,))
+            for pid, team in [(1, "a"), (3, "a"), (2, "b"), (4, "b")]:
+                conn.execute("INSERT INTO match_players (match_id, player_id, team) VALUES (4, ?, ?)", (pid, team))
+            conn.commit()
+
+            fam = _load_pair_familiarity(list(range(1, 9)), connection=conn)
+            self.assertGreater(fam[(1, 2)], fam[(1, 3)])
+
+            players = {pid: {"aliases": [f"P{pid}"], "positions": ["MID"]} for pid in range(1, 9)}
+            ratings = {pid: {TOTAL: {"rating": 1500.0, "rd": 80.0, "sigma": 0.06}} for pid in range(1, 9)}
+            res = generate_match(
+                list(range(1, 9)),
+                players,
+                ratings,
+                TOTAL,
+                seed=7,
+                calibrations={},
+                rotate_pairs=True,
+                pair_familiarity=fam,
+            )
+            self.assertIsNotNone(res)
+            self.assertTrue(res["rotate_pairs"])
+            team_sets = [set(t["players"]) for t in res["teams"]]
+            self.assertFalse(any({1, 2}.issubset(ts) for ts in team_sets))
+        finally:
+            conn.close()
+
+    def test_match_center_post_rotate_pairs(self):
+        with self.app.test_client() as client:
+            with client.session_transaction() as sess:
+                sess["user_id"] = self.user_id
+
+            resp = client.post("/match-center", data={
+                "action": "generate",
+                "mode": "total",
+                "pitch": "box",
+                "rotate_pairs": "1",
+                "players": ["1", "2", "3", "4"],
+            })
+            self.assertEqual(resp.status_code, 200)
+            html = resp.get_data(as_text=True)
+            self.assertIn("matchmaker-rotate-pairs", html)
+            self.assertIn("checked", html)
+            self.assertIn("Paar-Vertrautheit:", html)
+            self.assertIn('name="rotate_pairs" value="1"', html)
+
     def test_create_player_with_main_position(self):
         from scripts.database.database import get_connection
         from scripts.database.db_players import get_players

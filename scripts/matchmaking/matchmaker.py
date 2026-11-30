@@ -1,4 +1,6 @@
+from datetime import datetime
 import itertools
+import math
 import random
 
 from scripts.database.database import get_connection
@@ -150,6 +152,102 @@ def _multi_position_penalty(teams, players):
     return penalty
 
 
+def _team_rating_std(team, rating_objs, rating_type):
+    if len(team) <= 1:
+        return 0.0
+    vals = [rating_objs[pid][rating_type].rating for pid in team]
+    mean_val = sum(vals) / len(vals)
+    return math.sqrt(sum((v - mean_val) ** 2 for v in vals) / len(vals))
+
+
+def _load_pair_familiarity(player_ids, connection=None, half_life_days=60.0):
+    """Compute time-decayed relative familiarity in [0, 1) for same-team player pairs."""
+    player_set = set(player_ids)
+    if len(player_set) < 2:
+        return {}
+
+    close_conn = False
+    if connection is None:
+        connection = get_connection()
+        close_conn = True
+
+    try:
+        rows = connection.execute("""
+            SELECT m.match_id, m.date, mp.player_id, mp.team
+            FROM matches m
+            JOIN match_players mp ON m.match_id = mp.match_id
+            ORDER BY m.date ASC, m.match_id ASC
+        """).fetchall()
+    finally:
+        if close_conn:
+            connection.close()
+
+    if not rows:
+        return {}
+
+    matches_by_id = {}
+    parsed_dates = []
+    for r in rows:
+        mid = r["match_id"]
+        m_date_str = r["date"]
+        if mid not in matches_by_id:
+            try:
+                m_dt = datetime.strptime(str(m_date_str)[:10], "%Y-%m-%d")
+            except (ValueError, TypeError):
+                m_dt = None
+            if m_dt is not None:
+                parsed_dates.append(m_dt)
+            matches_by_id[mid] = {"dt": m_dt, "a": [], "b": []}
+        pid = r["player_id"]
+        if pid in player_set:
+            team_key = "a" if r["team"] == "a" else "b"
+            matches_by_id[mid][team_key].append(pid)
+
+    ref_date = max(parsed_dates) if parsed_dates else datetime.now()
+    player_weights = {}
+    pair_weights = {}
+
+    for mdata in matches_by_id.values():
+        if not mdata["a"] and not mdata["b"]:
+            continue
+        m_dt = mdata["dt"]
+        days_ago = max(0, (ref_date - m_dt).days) if m_dt is not None else 0
+        weight = 0.5 ** (days_ago / half_life_days) if half_life_days > 0 else 1.0
+
+        for team_key in ("a", "b"):
+            t_pids = mdata[team_key]
+            for pid in t_pids:
+                player_weights[pid] = player_weights.get(pid, 0.0) + weight
+            for i in range(len(t_pids)):
+                p1 = t_pids[i]
+                for j in range(i + 1, len(t_pids)):
+                    p2 = t_pids[j]
+                    pair_key = (p1, p2) if p1 < p2 else (p2, p1)
+                    pair_weights[pair_key] = pair_weights.get(pair_key, 0.0) + weight
+
+    familiarity = {}
+    for (p1, p2), pw in pair_weights.items():
+        denom = min(player_weights.get(p1, 0.0), player_weights.get(p2, 0.0)) + 3.0
+        familiarity[(p1, p2)] = pw / denom
+    return familiarity
+
+
+def _teams_pair_familiarity(teams, pair_familiarity):
+    if not pair_familiarity:
+        return 0.0
+    total_fam = 0.0
+    pair_count = 0
+    for team in teams:
+        for i in range(len(team)):
+            p1 = team[i]
+            for j in range(i + 1, len(team)):
+                p2 = team[j]
+                key = (p1, p2) if p1 < p2 else (p2, p1)
+                total_fam += pair_familiarity.get(key, 0.0)
+                pair_count += 1
+    return (total_fam / pair_count) if pair_count else 0.0
+
+
 def _score(team_a, team_b, ratings, players, rating_type, calibrations=None):
     rating_a = _team_rating(team_a, ratings, rating_type, calibrations)
     rating_b = _team_rating(team_b, ratings, rating_type, calibrations)
@@ -159,18 +257,40 @@ def _score(team_a, team_b, ratings, players, rating_type, calibrations=None):
     return score, rating_a, rating_b
 
 
-def _multi_score(teams, ratings, players, rating_type, calibrations=None):
-    team_ratings = [_team_rating(team, ratings, rating_type, calibrations) for team in teams]
+def _evaluate_candidate(teams, rating_objs, players, rating_type, pair_familiarity=None, rotate_pairs=False):
+    team_ratings = [
+        calculate_team_rating(team, len(team), rating_objs, rating_type)
+        for team in teams
+    ]
     rating_vals = [r.rating for r in team_ratings]
-    rating_difference = max(rating_vals) - min(rating_vals)
-    position_penalty = _multi_position_penalty(teams, players)
-    score = rating_difference + position_penalty * 12
+    rd_vals = [r.rd for r in team_ratings]
+    std_vals = [_team_rating_std(team, rating_objs, rating_type) for team in teams]
+
+    rating_diff = max(rating_vals) - min(rating_vals)
+    rd_diff = max(rd_vals) - min(rd_vals)
+    std_diff = max(std_vals) - min(std_vals)
+    pos_pen = _multi_position_penalty(teams, players)
+    base_score = rating_diff + pos_pen * 12
+
+    fam = _teams_pair_familiarity(teams, pair_familiarity) if rotate_pairs else 0.0
+    tertiary_score = 0.25 * std_diff + 0.15 * rd_diff + (fam * 40.0 if rotate_pairs else 0.0)
     pairwise_spread = sum(
         abs(rating_vals[i] - rating_vals[j])
         for i in range(len(rating_vals))
         for j in range(i + 1, len(rating_vals))
     )
-    return score, pairwise_spread, rating_difference, position_penalty, team_ratings
+    return {
+        "base_score": base_score,
+        "tertiary_score": tertiary_score,
+        "pairwise_spread": pairwise_spread,
+        "rating_diff": rating_diff,
+        "std_diff": std_diff,
+        "rd_diff": rd_diff,
+        "pos_pen": pos_pen,
+        "fam": fam,
+        "teams": teams,
+        "ratings": team_ratings,
+    }
 
 
 def _balanced_team_sizes(n, k):
@@ -178,14 +298,22 @@ def _balanced_team_sizes(n, k):
     return [base + (1 if i < rem else 0) for i in range(k)]
 
 
-def _generate_multi_team_candidates(shuffled, num_teams, ratings, players, rating_type, calibrations, randomizer):
+def _generate_multi_team_candidates(
+    shuffled,
+    num_teams,
+    rating_objs,
+    players,
+    rating_type,
+    randomizer,
+    pair_familiarity=None,
+    rotate_pairs=False,
+):
     n = len(shuffled)
     sizes = _balanced_team_sizes(n, num_teams)
     candidates = []
     seen = set()
 
     if num_teams == 3 and n <= 12:
-        # Exact canonical enumeration for small 3-team tournaments
         s0, s1, s2 = sizes
         for t0_tuple in itertools.combinations(shuffled, s0):
             t0 = list(t0_tuple)
@@ -204,10 +332,11 @@ def _generate_multi_team_candidates(shuffled, num_teams, ratings, players, ratin
                 if key in seen:
                     continue
                 seen.add(key)
-                score, spread, rdiff, ppen, tratings = _multi_score(
-                    teams, ratings, players, rating_type, calibrations
+                candidates.append(
+                    _evaluate_candidate(
+                        teams, rating_objs, players, rating_type, pair_familiarity, rotate_pairs
+                    )
                 )
-                candidates.append((score, spread, teams, rdiff, ppen, tratings))
         return candidates
 
     restarts = 100
@@ -220,48 +349,54 @@ def _generate_multi_team_candidates(shuffled, num_teams, ratings, players, ratin
             teams.append(work[idx:idx + sz])
             idx += sz
 
-        curr_score, curr_spread, curr_rdiff, curr_ppen, curr_ratings = _multi_score(
-            teams, ratings, players, rating_type, calibrations
+        curr = _evaluate_candidate(
+            teams, rating_objs, players, rating_type, pair_familiarity, rotate_pairs
         )
 
         # Hill-climbing 2-player swaps across teams
         for _ in range(30):
             best_move = None
-            best_eval = (curr_score, curr_spread)
+            best_val = (curr["base_score"] + 0.02 * curr["tertiary_score"], curr["pairwise_spread"])
             for ti in range(num_teams):
                 for tj in range(ti + 1, num_teams):
                     for pi in range(len(teams[ti])):
                         for pj in range(len(teams[tj])):
                             teams[ti][pi], teams[tj][pj] = teams[tj][pj], teams[ti][pi]
-                            cand_eval = _multi_score(
-                                teams, ratings, players, rating_type, calibrations
+                            cand = _evaluate_candidate(
+                                teams, rating_objs, players, rating_type, pair_familiarity, rotate_pairs
                             )
-                            if (cand_eval[0], cand_eval[1]) < best_eval:
-                                best_eval = (cand_eval[0], cand_eval[1])
-                                best_move = (ti, tj, pi, pj, cand_eval)
+                            cand_val = (cand["base_score"] + 0.02 * cand["tertiary_score"], cand["pairwise_spread"])
+                            if cand_val < best_val:
+                                best_val = cand_val
+                                best_move = (ti, tj, pi, pj, cand)
                             teams[ti][pi], teams[tj][pj] = teams[tj][pj], teams[ti][pi]
             if best_move is None:
                 break
-            ti, tj, pi, pj, cand_eval = best_move
+            ti, tj, pi, pj, cand = best_move
             teams[ti][pi], teams[tj][pj] = teams[tj][pj], teams[ti][pi]
-            curr_score, curr_spread, curr_rdiff, curr_ppen, curr_ratings = cand_eval
+            curr = cand
 
         key = frozenset(frozenset(t) for t in teams)
         if key not in seen:
             seen.add(key)
-            candidates.append((
-                curr_score,
-                curr_spread,
-                [t[:] for t in teams],
-                curr_rdiff,
-                curr_ppen,
-                curr_ratings,
-            ))
+            curr["teams"] = [t[:] for t in teams]
+            candidates.append(curr)
 
     return candidates
 
 
-def generate_match(team_player_ids, players, ratings, rating_type, seed=None, calibrations=None, num_teams=2):
+def generate_match(
+    team_player_ids,
+    players,
+    ratings,
+    rating_type,
+    seed=None,
+    calibrations=None,
+    num_teams=2,
+    rotate_pairs=False,
+    pair_familiarity=None,
+    connection=None,
+):
     team_player_ids = list(dict.fromkeys(team_player_ids))
     try:
         num_teams = int(num_teams or 2)
@@ -274,6 +409,10 @@ def generate_match(team_player_ids, players, ratings, rating_type, seed=None, ca
 
     if calibrations is None:
         calibrations = _load_calibrations()
+
+    rating_objs = _rating_objects(ratings, team_player_ids, rating_type, calibrations)
+    if rotate_pairs and pair_familiarity is None:
+        pair_familiarity = _load_pair_familiarity(team_player_ids, connection=connection)
 
     randomizer = random.Random(seed)
     shuffled = team_player_ids[:]
@@ -295,8 +434,16 @@ def generate_match(team_player_ids, players, ratings, rating_type, seed=None, ca
                     team_b = [p for p in shuffled if p not in team_a]
                     if size == n - size and min(team_a) > min(team_b):
                         continue
-                    score, rating_a, rating_b = _score(team_a, team_b, ratings, players, rating_type, calibrations)
-                    candidates.append((score, team_a, team_b, rating_a, rating_b))
+                    candidates.append(
+                        _evaluate_candidate(
+                            [team_a, team_b],
+                            rating_objs,
+                            players,
+                            rating_type,
+                            pair_familiarity,
+                            rotate_pairs,
+                        )
+                    )
         else:
             seen = set()
             for _ in range(20000):
@@ -308,32 +455,45 @@ def generate_match(team_player_ids, players, ratings, rating_type, seed=None, ca
                 if key in seen:
                     continue
                 seen.add(key)
-                score, rating_a, rating_b = _score(team_a, team_b, ratings, players, rating_type, calibrations)
-                candidates.append((score, team_a[:], team_b[:], rating_a, rating_b))
-
-        candidates.sort(key=lambda item: item[0])
-        if not candidates:
-            return None
-
-        pool_size = min(12, len(candidates))
-        choice = randomizer.choice(candidates[:pool_size])
-        _, team_a, team_b, rating_a, rating_b = choice
-
-        chosen_teams = [team_a, team_b]
-        chosen_ratings = [rating_a, rating_b]
-        rating_diff = abs(rating_a.rating - rating_b.rating)
-        pos_pen = _position_penalty(team_a, team_b, players)
+                candidates.append(
+                    _evaluate_candidate(
+                        [team_a[:], team_b[:]],
+                        rating_objs,
+                        players,
+                        rating_type,
+                        pair_familiarity,
+                        rotate_pairs,
+                    )
+                )
     else:
         candidates = _generate_multi_team_candidates(
-            shuffled, num_teams, ratings, players, rating_type, calibrations, randomizer
+            shuffled,
+            num_teams,
+            rating_objs,
+            players,
+            rating_type,
+            randomizer,
+            pair_familiarity=pair_familiarity,
+            rotate_pairs=rotate_pairs,
         )
-        candidates.sort(key=lambda item: (item[0], item[1]))
-        if not candidates:
-            return None
 
-        pool_size = min(12, len(candidates))
-        choice = randomizer.choice(candidates[:pool_size])
-        _, _, chosen_teams, rating_diff, pos_pen, chosen_ratings = choice
+    if not candidates:
+        return None
+
+    best_base = min(c["base_score"] for c in candidates)
+    tolerance = 5.0
+    candidates.sort(
+        key=lambda c: (
+            (0, c["tertiary_score"], c["base_score"], c["pairwise_spread"])
+            if c["base_score"] <= best_base + tolerance
+            else (1, c["base_score"], c["tertiary_score"], c["pairwise_spread"])
+        )
+    )
+
+    pool_size = min(5 if rotate_pairs else 12, len(candidates))
+    choice = randomizer.choice(candidates[:pool_size])
+    chosen_teams = choice["teams"]
+    chosen_ratings = choice["ratings"]
 
     teams_payload = []
     for idx, team_pids in enumerate(chosen_teams):
@@ -342,14 +502,19 @@ def generate_match(team_player_ids, players, ratings, rating_type, seed=None, ca
             "label": _team_label(idx),
             "players": team_pids,
             "rating": chosen_ratings[idx],
+            "rating_std": _team_rating_std(team_pids, rating_objs, rating_type),
             "considered_positions": _considered_positions(team_pids, players),
         })
 
     res = {
         "num_teams": num_teams,
         "teams": teams_payload,
-        "rating_difference": rating_diff,
-        "position_penalty": pos_pen,
+        "rating_difference": choice["rating_diff"],
+        "rating_std_difference": choice["std_diff"],
+        "rd_difference": choice["rd_diff"],
+        "pair_familiarity": choice["fam"],
+        "rotate_pairs": bool(rotate_pairs),
+        "position_penalty": choice["pos_pen"],
     }
     if len(teams_payload) >= 2:
         res["team_a"] = teams_payload[0]["players"]
