@@ -185,6 +185,30 @@ class TestPlayerFilters(unittest.TestCase):
         html = resp.get_data(as_text=True)
         self.assertIn("Δ E-Rating", html)
 
+    def test_player_profile_outcome_colors_and_recent_months_table(self):
+        user_id = self.create_user_session(player_id=1)
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = user_id
+
+        resp = self.client.get("/player/1")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.get_data(as_text=True)
+        self.assertIn("performance-tables-grid", html)
+        self.assertIn("recent-performance-card", html)
+        self.assertIn("recent-months-select", html)
+        self.assertIn("recent-ratings-table", html)
+        self.assertIn('<option value="3" selected>', html)
+        self.assertTrue(
+            ("match-outcome-win" in html)
+            or ("match-outcome-loss" in html)
+            or ("match-outcome-draw" in html)
+        )
+
+        # Verify ?months=6 selects 6 months server-side
+        resp6 = self.client.get("/player/1?months=6")
+        self.assertEqual(resp6.status_code, 200)
+        self.assertIn('<option value="6" selected>', resp6.get_data(as_text=True))
+
 
 if __name__ == "__main__":
     unittest.main()

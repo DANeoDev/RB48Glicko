@@ -9,7 +9,7 @@ from flask import (
     url_for,
 )
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from scripts.utils.timezone import COLOGNE_TZ, get_cologne_now
 from scripts.accounts.database import (
@@ -152,6 +152,75 @@ def my_stats():
     return redirect(url_for("auth.settings"))
 
 
+def _subtract_months(ref_date, months):
+    total_months = ref_date.year * 12 + (ref_date.month - 1) - months
+    year, month_zero = divmod(total_months, 12)
+    month = month_zero + 1
+    if month == 12:
+        next_month_first = ref_date.replace(year=year + 1, month=1, day=1)
+    else:
+        next_month_first = ref_date.replace(year=year, month=month + 1, day=1)
+    max_day = (next_month_first - timedelta(days=1)).day
+    return ref_date.replace(year=year, month=month, day=min(ref_date.day, max_day))
+
+
+def _compute_recent_player_stats(connection, player_id, rating_history, months_options=(1, 2, 3, 6, 12)):
+    rows = connection.execute("""
+        SELECT m.date, LOWER(m.pitch) AS pitch, m.goals_a, m.goals_b, mp.team
+        FROM match_players mp
+        JOIN matches m ON m.match_id = mp.match_id
+        WHERE mp.player_id = ?
+    """, (player_id,)).fetchall()
+
+    today = get_cologne_now().date()
+    result = {}
+    for months in months_options:
+        cutoff_str = _subtract_months(today, months).strftime("%Y-%m-%d")
+        stats_map = {
+            rt: {"games": 0, "wins": 0, "draws": 0, "losses": 0, "win_percent": 0.0, "rating_delta": None}
+            for rt in ("total", "box", "hf")
+        }
+        for row in rows:
+            m_date = str(row["date"] or "")[:10]
+            if m_date < cutoff_str:
+                continue
+            pitch = row["pitch"] if row["pitch"] in ("box", "hf") else "box"
+            ga = int(row["goals_a"] or 0)
+            gb = int(row["goals_b"] or 0)
+            team = str(row["team"] or "").lower()
+            is_draw = (ga == gb)
+            is_win = (team == "a" and ga > gb) or (team == "b" and gb > ga)
+            is_loss = (team == "a" and ga < gb) or (team == "b" and gb < ga)
+
+            for rt in ("total", pitch):
+                entry = stats_map[rt]
+                entry["games"] += 1
+                if is_draw:
+                    entry["draws"] += 1
+                elif is_win:
+                    entry["wins"] += 1
+                elif is_loss:
+                    entry["losses"] += 1
+
+        for rt in ("total", "box", "hf"):
+            entry = stats_map[rt]
+            g = entry["games"]
+            if g > 0:
+                entry["win_percent"] = ((entry["wins"] + 0.5 * entry["draws"]) / g) * 100.0
+                hist = rating_history.get(rt, [])
+                period_matches = [
+                    h for h in hist
+                    if h.get("match_id") is not None and str(h.get("date") or "")[:10] >= cutoff_str
+                ]
+                if period_matches and hist:
+                    current_rating = hist[-1]["rating"]
+                    start_rating = period_matches[0]["rating"]
+                    if current_rating is not None and start_rating is not None:
+                        entry["rating_delta"] = current_rating - start_rating
+        result[str(months)] = stats_map
+    return result
+
+
 @stats_bp.route("/player/<int:player_id>")
 @require_tier(Tier.USER)
 def player_profile(player_id):
@@ -165,6 +234,16 @@ def player_profile(player_id):
         rating_history = get_player_rating_history(connection, player_id)
         selected_rating_type = request.args.get("rating_type", "total").lower()
         selected_rating_type = selected_rating_type if selected_rating_type in ("total", "box", "hf") else "total"
+        recent_months_options = (1, 2, 3, 6, 12)
+        try:
+            selected_recent_months = int(request.args.get("months", 3) or 3)
+        except (TypeError, ValueError):
+            selected_recent_months = 3
+        if selected_recent_months not in recent_months_options:
+            selected_recent_months = 3
+        recent_stats_by_months = _compute_recent_player_stats(
+            connection, player_id, rating_history, months_options=recent_months_options
+        )
         matches = build_match_history(connection, players, player_id, pitch_map[selected_rating_type])
         metadata_map = get_matchday_metadata_map(connection)
     finally:
@@ -284,6 +363,9 @@ def player_profile(player_id):
         player=players[player_id],
         ratings=ratings[player_id],
         stats=player_stats[player_id],
+        recent_stats_by_months=recent_stats_by_months,
+        recent_months_options=recent_months_options,
+        selected_recent_months=selected_recent_months,
         rating_history=rating_history,
         rating_extremes=rating_extremes,
         matches=matches,

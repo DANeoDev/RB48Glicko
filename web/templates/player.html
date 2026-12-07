@@ -102,6 +102,14 @@
 
 <h2>{{ t('player.performance_overview', 'Performance Übersicht') }}</h2>
 
+{% set active_months_key = (selected_recent_months | default(3)) | string %}
+{% set recent_stats = recent_stats_by_months.get(active_months_key, {}) if recent_stats_by_months else {} %}
+
+<div class="performance-tables-grid">
+<div class="performance-table-card">
+<div class="performance-table-header">
+    <span>📊 {{ t('player.overview_career', 'Gesamt') }}</span>
+</div>
 <table class="ratings-table"{% if rating_diverges and show_player_glicko %} title="How can the ratings diverge even though {{ player_name }} only has games in {{ exclusive_pitch }}? Well, this is a good question, but it works as intended. If you can figure out the reason, send a Mail to the webmaster — he will grant you a reward." style="cursor: help;"{% endif %}>
 <thead>
 <tr>
@@ -134,6 +142,91 @@
 {% endfor %}
 </tbody>
 </table>
+</div>
+
+{% if recent_stats_by_months %}
+<div class="performance-table-card" id="recent-performance-card">
+<div class="performance-table-header">
+    <span>🗓️ {{ t('player.overview_recent_prefix', 'Letzte') }}</span>
+    <select id="recent-months-select" class="recent-months-select" aria-label="{{ t('player.overview_recent_prefix', 'Letzte') }} {{ t('player.months_unit', 'Monate') }}">
+        {% for m_opt in (recent_months_options or [1, 2, 3, 6, 12]) %}
+        <option value="{{ m_opt }}" {% if m_opt | string == active_months_key %}selected{% endif %}>
+            {{ m_opt }} {{ t('player.month_unit_singular', 'Monat') if m_opt == 1 else t('player.months_unit', 'Monate') }}
+        </option>
+        {% endfor %}
+    </select>
+</div>
+<table class="ratings-table" id="recent-ratings-table">
+<thead>
+<tr>
+<th></th>
+{% if show_player_glicko %}
+<th>{{ t('player.rating_delta_col', 'Δ Rating') }}</th>
+{% endif %}
+<th>{{ t('stats.games', 'Games') }}</th>
+<th>{{ t('stats.wins', 'Ws') }}</th>
+<th>{{ t('stats.draws', 'Remis') }}</th>
+<th>{{ t('stats.losses', 'Ls') }}</th>
+<th title="{{ t('stats.th_win_percent_title', 'Erfolgsquote: (Siege + 0,5 × Unentschieden) / Spiele.') }}">{{ t('stats.win_rate', 'W%') }}</th>
+</tr>
+</thead>
+<tbody id="recent-stats-tbody">
+{% for rating_type in ["total", "box", "hf"] %}
+{% set r_entry = recent_stats.get(rating_type, {}) %}
+{% set r_delta = r_entry.get("rating_delta") %}
+<tr data-rating-type="{{ rating_type }}">
+<td><strong>{{ rating_type | upper }}</strong></td>
+{% if show_player_glicko %}
+<td data-col="delta">{% if r_delta is not none %}{% set d_int = (r_delta | round | int) %}{{ '+' ~ d_int if d_int > 0 else d_int }}{% else %}—{% endif %}</td>
+{% endif %}
+<td data-col="games">{{ r_entry.get("games", 0) }}</td>
+<td data-col="wins">{% if is_player_stats_opted_out %}—{% else %}{{ r_entry.get("wins", 0) }}{% endif %}</td>
+<td data-col="draws">{% if is_player_stats_opted_out %}—{% else %}{{ r_entry.get("draws", 0) }}{% endif %}</td>
+<td data-col="losses">{% if is_player_stats_opted_out %}—{% else %}{{ r_entry.get("losses", 0) }}{% endif %}</td>
+<td data-col="win_percent" title="{{ t('stats.th_win_percent_title', 'Erfolgsquote: (Siege + 0,5 × Unentschieden) / Spiele.') }}">{% if is_player_stats_opted_out %}—{% else %}{{ r_entry.get("win_percent", 0.0) | round(1) }}%{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody>
+</table>
+</div>
+<script>
+(function() {
+    var data = {{ recent_stats_by_months | tojson }};
+    var statsOptedOut = {{ 'true' if is_player_stats_opted_out else 'false' }};
+    var selectEl = document.getElementById('recent-months-select');
+    var tbody = document.getElementById('recent-stats-tbody');
+    if (!selectEl || !tbody) return;
+    selectEl.addEventListener('change', function() {
+        var period = data[String(this.value)];
+        if (!period) return;
+        tbody.querySelectorAll('tr[data-rating-type]').forEach(function(row) {
+            var rt = row.getAttribute('data-rating-type');
+            var entry = period[rt] || {};
+            var deltaEl = row.querySelector('[data-col="delta"]');
+            if (deltaEl) {
+                if (entry.rating_delta === null || entry.rating_delta === undefined) {
+                    deltaEl.textContent = '—';
+                } else {
+                    var d = Math.round(entry.rating_delta);
+                    deltaEl.textContent = (d > 0 ? '+' : '') + d;
+                }
+            }
+            var gamesEl = row.querySelector('[data-col="games"]');
+            if (gamesEl) gamesEl.textContent = entry.games || 0;
+            var winsEl = row.querySelector('[data-col="wins"]');
+            if (winsEl) winsEl.textContent = statsOptedOut ? '—' : (entry.wins || 0);
+            var drawsEl = row.querySelector('[data-col="draws"]');
+            if (drawsEl) drawsEl.textContent = statsOptedOut ? '—' : (entry.draws || 0);
+            var lossesEl = row.querySelector('[data-col="losses"]');
+            if (lossesEl) lossesEl.textContent = statsOptedOut ? '—' : (entry.losses || 0);
+            var wpEl = row.querySelector('[data-col="win_percent"]');
+            if (wpEl) wpEl.textContent = statsOptedOut ? '—' : ((Number(entry.win_percent || 0)).toFixed(1) + '%');
+        });
+    });
+})();
+</script>
+{% endif %}
+</div>
 
 {% if show_player_glicko %}
 <div class="graphs">
@@ -242,7 +335,7 @@
         <div class="month-matches-list">
             {% set prev_date = namespace(val=None) %}
             {% for match in month_group.matches %}
-            <div class="match" id="match-card-{{ match['match_id'] }}" 
+            <div class="match{% if not is_player_stats_opted_out %}{% if match.is_win %} match-outcome-win{% elif match.is_loss %} match-outcome-loss{% elif match.is_draw %} match-outcome-draw{% endif %}{% endif %}" id="match-card-{{ match['match_id'] }}" 
                  {% if match.date != prev_date.val %}data-match-date="{{ match.date }}" id-date="d-{{ match.date }}"{% set prev_date.val = match.date %}{% endif %}
                  data-match-id="{{ match['match_id'] }}"
                  data-own-ids="{{ match['own_team_ids'] | join(',') }}"
@@ -250,6 +343,15 @@
                 <div class="match-header">
                     <span>{{ match["match_id"] }} — {{ match["pitch"] | upper }}</span>
                     <span style="font-size: 11px; opacity: 0.8; font-weight: normal; margin-left: 8px;">{{ match.get("date_formatted", match["date"]) }} · {{ match.get("short_label", "") }}</span>
+                    {% if not is_player_stats_opted_out %}
+                        {% if match.is_win %}
+                            <span class="match-outcome-pill win">{{ t('player.outcome_win', 'Sieg') }}</span>
+                        {% elif match.is_loss %}
+                            <span class="match-outcome-pill loss">{{ t('player.outcome_loss', 'Niederlage') }}</span>
+                        {% elif match.is_draw %}
+                            <span class="match-outcome-pill draw">{{ t('player.outcome_draw', 'Remis') }}</span>
+                        {% endif %}
+                    {% endif %}
                 </div>
                 <div class="match-info">
                     <div class="team team-a"><strong>{{ t('matches.team_a', 'Team A') }}</strong><div class="players">
