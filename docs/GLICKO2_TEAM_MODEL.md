@@ -82,7 +82,7 @@ Every player in the RB48 database has three fundamental numbers per track:
 - **Analogy:** The stiffness of the anchor. A high RD makes the player's rating responsive like a feather in a breeze. A low RD acts like a 10-ton ship anchor embedded in rock.
 
 ### Volatility (\(\sigma\)): Erratic Performance vs. Consistency
-- **Default:** `0.03` (with \(\tau = 1\)).
+- **Default:** `0.09` (with \(\tau = 1\)).
 - **What it represents:** How erratically a player's skill is expected to fluctuate over time.
 - **Why it matters:** It acts as an **automatic circuit breaker**. If a veteran with \(\text{RD} = 60\) suddenly starts beating top-tier squads or losing to rookies, their volatility \(\sigma\) will spike. In Glicko-2, higher volatility **forces RD to expand**, allowing the player to quickly move to a new rating tier rather than being permanently trapped by a small RD.
 
@@ -442,7 +442,7 @@ By pooling player-anchored forecasts across all qualified players ($\ge 5$ games
 | :--- | :---: | :--- |
 | **Rating** | \(r, \mu\) | Center of estimated skill distribution (default `1500`). |
 | **Rating Deviation** | \(\text{RD}, \phi\) | Uncertainty / standard deviation of skill distribution (default `348`). |
-| **Volatility** | \(\sigma\) | Consistency parameter measuring degree of erratic performance (default `0.03`). |
+| **Volatility** | \(\sigma\) | Consistency parameter measuring degree of erratic performance (default `0.09`). |
 | **Conservative Rating** | \(C\) | \(r - 3\text{RD}\). Lower bound for leaderboard ranking. |
 | **Scaling Constant** | \(c\) | `173.7178`. Converts between 1500-scale and Glicko-2 \(\mu\)-scale. |
 | **Opponent Impact** | \(g(\phi)\) | \(\left(1 + \frac{3\phi^2}{\pi^2}\right)^{-1/2}\). Dampens weight of uncertain opponents. |

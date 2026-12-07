@@ -75,7 +75,7 @@
 </ul>
 <h3 id="volatility-sigma-erratic-performance-vs-consistency">Volatility (\(\sigma\)): Erratic Performance vs. Consistency</h3>
 <ul>
-<li><strong>Default:</strong> <span class="doc-pill">0.03</span> (with \(\tau = 1\)).</li>
+<li><strong>Default:</strong> <span class="doc-pill">0.09</span> (with \(\tau = 1\)).</li>
 <li><strong>What it represents:</strong> How erratically a player's skill is expected to fluctuate over time.</li>
 <li><strong>Why it matters:</strong> It acts as an <strong>automatic circuit breaker</strong>. If a veteran with \(\text{RD} = 60\) suddenly starts beating top-tier squads or losing to rookies, their volatility \(\sigma\) will spike. In Glicko-2, higher volatility <strong>forces RD to expand</strong>, allowing the player to quickly move to a new rating tier rather than being permanently trapped by a small RD.</li>
 </ul>
@@ -487,7 +487,7 @@ ight)$$</div>
 <tr>
 <td style="text-align: left;"><strong>Volatility</strong></td>
 <td style="text-align: center;">\(\sigma\)</td>
-<td style="text-align: left;">Consistency parameter measuring degree of erratic performance (default <span class="doc-pill">0.03</span>).</td>
+<td style="text-align: left;">Consistency parameter measuring degree of erratic performance (default <span class="doc-pill">0.09</span>).</td>
 </tr>
 <tr>
 <td style="text-align: left;"><strong>Conservative Rating</strong></td>

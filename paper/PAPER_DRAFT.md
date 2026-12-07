@@ -94,7 +94,7 @@ While prequential $z$-scores and cluster-level GLM residuals are classic statist
 
 ### 3.1 The Team Glicko-2 Architecture
 
-To keep the discussion concrete, we state the exact team Glicko-2 equations implemented in the RB48 engine (extending Glickman, 2001). Each player $i \in \{1, \dots, M\}$ is tracked by a rating $r_i$ (initialized at $r_0 = 1500$), a rating deviation $\mathrm{RD}_i$ (initialized at $\mathrm{RD}_0 = 348$), and a volatility parameter $\sigma_i$ (initialized at $\sigma_0 = 0.03$).
+To keep the discussion concrete, we state the exact team Glicko-2 equations implemented in the RB48 engine (extending Glickman, 2001). Each player $i \in \{1, \dots, M\}$ is tracked by a rating $r_i$ (initialized at $r_0 = 1500$), a rating deviation $\mathrm{RD}_i$ (initialized at $\mathrm{RD}_0 = 348$), and a volatility parameter $\sigma_i$ (initialized at $\sigma_0 = 0.09$).
 
 Internally, parameters are mapped to the natural Glicko-2 logistic scale via $c = \frac{400}{\ln 10} \approx 173.7178$:
 
