@@ -12,7 +12,7 @@ import math
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from scripts.utils.timezone import COLOGNE_TZ, get_cologne_now
-from scripts.accounts.betting import get_lineups_by_match_ids
+from scripts.accounts.betting import get_lineups_by_match_ids, get_nostradamus_leaderboard
 from scripts.accounts.database import (
     get_accounts_connection,
     get_opted_out_player_ids,
@@ -868,6 +868,26 @@ def get_mvp_results(match_id):
         "candidates": res["candidates"],
         "ballots": res.get("ballots", []),
     })
+
+
+@stats_bp.route("/stats/nostradamus")
+@require_tier(Tier.USER)
+def nostradamus_challenge():
+    """Nostradamus Challenge leaderboard across all evaluated matchdays."""
+    main_conn = get_connection()
+    acc_conn = get_accounts_connection()
+    try:
+        leaderboard = get_nostradamus_leaderboard(acc_conn, main_conn)
+    finally:
+        acc_conn.close()
+        main_conn.close()
+
+    curr_user = get_current_user()
+    return render_template(
+        "nostradamus.html",
+        leaderboard=leaderboard,
+        curr_user=curr_user,
+    )
 
 
 @stats_bp.route("/stats/mvp-medals")

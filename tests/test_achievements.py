@@ -747,7 +747,7 @@ class TestAchievementsLogicSynthetic(unittest.TestCase):
         self.add_match("2026-02-04", [1, 5], [3, 4], 5, 1)
 
         overview = get_all_achievements_overview(self.conn, accounts_connection=self.acc_conn)
-        self.assertEqual(len(overview), 21)
+        self.assertEqual(len(overview), 22)
 
         # Sorted descending by unlocked_count (most fulfilled -> least fulfilled)
         counts = [item["unlocked_count"] for item in overview]

@@ -120,11 +120,6 @@
                 {{ '%.0f' | format(result.pair_familiarity * 100) }}%
             {% endif %}
             {% endif %}
-            {% if result.glicko_forecast and result.glicko_forecast.mode == 'two_team' %}
-            <br>
-            <strong>🤖 {{ t('match_center.glicko_forecast_title', 'Glicko-2 Prognose') }}:</strong>
-            Team A {{ '%.1f' | format(result.glicko_forecast.prob_a) }}% · Team B {{ '%.1f' | format(result.glicko_forecast.prob_b) }}%
-            {% endif %}
 
         </div>
 

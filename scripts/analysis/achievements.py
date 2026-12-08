@@ -413,6 +413,67 @@ def _eval_mvp(player_id: int, connection, accounts_connection=None) -> dict:
     }
 
 
+def _eval_nostradamus(player_id: int, connection, accounts_connection=None) -> dict:
+    from scripts.accounts.betting import get_nostradamus_leaderboard
+
+    pts = 0
+    bets_count = 0
+    acc_conn = accounts_connection
+    close_local = False
+    if acc_conn is None:
+        try:
+            acc_conn = get_accounts_connection()
+            close_local = True
+        except Exception:
+            acc_conn = None
+
+    if acc_conn is not None:
+        try:
+            board = get_nostradamus_leaderboard(acc_conn, connection)
+            for row in board:
+                if row.get("player_id") == player_id:
+                    pts += int(row.get("points", 0))
+                    bets_count += int(row.get("bets_evaluated", 0))
+        except Exception:
+            pts = 0
+        finally:
+            if close_local:
+                try:
+                    acc_conn.close()
+                except Exception:
+                    pass
+
+    tiers = [(100, "platin"), (50, "gold"), (25, "silver"), (10, "bronze")]
+    unlocked_tier = None
+    for target, tier in tiers:
+        if pts >= target:
+            unlocked_tier = tier
+            break
+
+    next_target = 100 if pts >= 50 else 50 if pts >= 25 else 25 if pts >= 10 else 10
+    if unlocked_tier:
+        progress_text = f"{pts} Nostradamus-Punkte!" if pts >= 100 else f"{pts} / {next_target} Punkte"
+        detail_text = f"{pts} Punkte aus {bets_count} ausgewerteten Spieltagen."
+    else:
+        progress_text = f"{pts} / 10 Punkte"
+        detail_text = (
+            f"{pts} Punkte aus {bets_count} ausgewerteten Spieltagen (ab 10 Punkten freigeschaltet)."
+            if bets_count > 0
+            else "Noch keine ausgewerteten Tipps in der Nostradamus Challenge."
+        )
+
+    return {
+        "id": "nostradamus",
+        "icon": "🔮",
+        "title_key": "achievements.nostradamus_title",
+        "tier": unlocked_tier if unlocked_tier else "locked",
+        "unlocked": unlocked_tier is not None,
+        "progress_text": progress_text,
+        "description_key": "achievements.nostradamus_desc",
+        "detail_text": detail_text,
+    }
+
+
 def _eval_highest_rank(connection, player_id: int, active_matches: list, user_has_glicko_tier: bool, reference_date=None, historical_snapshots=None):
     if not user_has_glicko_tier:
         return None
@@ -1130,6 +1191,7 @@ def get_player_achievements(connection, player_id, user_has_glicko_tier=True, ac
             achievements.append(rank_ach)
 
         achievements.append(_eval_mvp(player_id, connection, acc_conn_to_use))
+        achievements.append(_eval_nostradamus(player_id, connection, acc_conn_to_use))
         achievements.append(_eval_perfect_month(active_matches, active_global_matches, all_rows, reference_date))
         achievements.extend(_eval_cursebreaker(partner_games, players, TIER_ORDER))
         achievements.extend(_eval_buddies(partner_games, players, TIER_ORDER))

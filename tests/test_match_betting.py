@@ -11,8 +11,12 @@ from scripts.accounts.betting import (
     build_lineup_betting_summary,
     cast_match_bet,
     get_active_locked_lineup,
+    get_nostradamus_leaderboard,
     lock_match_lineup,
+    score_two_team_bet,
 )
+from scripts.analysis.achievements import _eval_nostradamus
+from scripts.database.database import get_connection
 from scripts.accounts.database import (
     approve_user,
     get_accounts_connection,
@@ -99,7 +103,7 @@ class MatchBettingTests(unittest.TestCase):
             html = resp.get_data(as_text=True)
             self.assertIn("locked-lineup-card", html)
             self.assertIn("Mitglieder-Prognose", html)
-            self.assertIn("Glicko-2 Prognose", html)
+            self.assertNotIn("Glicko-2 Prognose", html)
             self.assertIn("team_a", html)
 
             acc_conn = get_accounts_connection()
@@ -173,6 +177,67 @@ class MatchBettingTests(unittest.TestCase):
             m_html = m_resp.get_data(as_text=True)
             self.assertIn("match-bet-history-btn", m_html)
             self.assertIn("openHistoryBetsModal", m_html)
+            self.assertNotIn("Glicko-2:", m_html)
+
+            # Nostradamus leaderboard reflects Team A win (Alice=3 pts, Bob=0 pts)
+            n_resp = client.get("/stats/nostradamus")
+            self.assertEqual(n_resp.status_code, 200)
+            n_html = n_resp.get_data(as_text=True)
+            self.assertIn("Nostradamus Challenge", n_html)
+            self.assertIn("Alice", n_html)
+
+    def test_nostradamus_scoring_and_achievement(self):
+        # 2-team scoring thresholds
+        self.assertEqual(score_two_team_bet(60, 10, 30, "a"), 3)
+        self.assertEqual(score_two_team_bet(45, 20, 35, "a"), 2)
+        self.assertEqual(score_two_team_bet(30, 10, 60, "a"), 0)
+        self.assertEqual(score_two_team_bet(20, 55, 25, "draw"), 3)
+        self.assertEqual(score_two_team_bet(35, 30, 35, "draw"), 2)
+        self.assertEqual(score_two_team_bet(40, 20, 40, "draw"), 1)
+        self.assertEqual(score_two_team_bet(45, 10, 45, "draw"), 0)
+
+        # Achievement unlock at >= 10 points
+        acc_conn = get_accounts_connection()
+        main_conn = get_connection()
+        try:
+            acc_conn.execute("UPDATE users SET player_id = 1 WHERE id = ?", (self.user1_id,))
+            acc_conn.commit()
+            with self.app.test_client() as client:
+                with client.session_transaction() as sess:
+                    sess["user_id"] = self.admin_id
+                for idx in range(4):
+                    d_str = f"2026-12-0{idx + 1}"
+                    fut = (datetime.now(COLOGNE_TZ) + timedelta(days=idx + 1)).strftime("%Y-%m-%d %H:%M")
+                    lid = lock_match_lineup(
+                        acc_conn,
+                        match_date=d_str,
+                        pitch="box",
+                        num_teams=2,
+                        rating_type="total",
+                        kickoff_at=fut,
+                        teams=[{"label": "Team A", "players": [1, 2]}, {"label": "Team B", "players": [3, 4]}],
+                        glicko_forecast={},
+                    )
+                    cast_match_bet(acc_conn, lid, self.user1_id, prob_a=70, prob_draw=0, prob_b=30)
+                    client.post("/match-center", data={
+                        "action": "save",
+                        "date": d_str,
+                        "pitch": "box",
+                        "team_a": ["1", "2"],
+                        "team_b": ["3", "4"],
+                        "goals_a": "3",
+                        "goals_b": "1",
+                    })
+            board = get_nostradamus_leaderboard(acc_conn, main_conn)
+            alice_row = next(r for r in board if r["user_id"] == self.user1_id)
+            self.assertEqual(alice_row["points"], 12)
+            ach = _eval_nostradamus(1, main_conn, acc_conn)
+            self.assertEqual(ach["id"], "nostradamus")
+            self.assertTrue(ach["unlocked"])
+            self.assertEqual(ach["tier"], "bronze")
+        finally:
+            acc_conn.close()
+            main_conn.close()
 
     def test_betting_closes_at_kickoff_and_tournament_ranking(self):
         acc_conn = get_accounts_connection()

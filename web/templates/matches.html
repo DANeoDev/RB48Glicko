@@ -230,7 +230,7 @@
                                 onclick="event.stopPropagation(); window.openHistoryBetsModal && window.openHistoryBetsModal('{{ match['match_id'] }}');"
                             >
                                 {% if bet_info.num_teams == 2 and bet_info.bet_count > 0 %}
-                                    🎲 {{ '%.0f' | format(bet_info.community_forecast.prob_a) }}% · 🤖 {{ '%.0f' | format(bet_info.glicko_forecast.prob_a) }}% ({{ bet_info.bet_count }})
+                                    🎲 A {{ '%.0f' | format(bet_info.community_forecast.prob_a) }}% · B {{ '%.0f' | format(bet_info.community_forecast.prob_b) }}% ({{ bet_info.bet_count }})
                                 {% else %}
                                     🎲 {{ t('matches.bet_history_badge', 'Tipps') }} ({{ bet_info.bet_count }})
                                 {% endif %}
@@ -1574,28 +1574,21 @@ window.matchBettingMap = {{ (match_betting_map or {}) | tojson }};
         if (!info || !modal) return;
         if (titleEl) titleEl.textContent = `🎲 Prognose & Tipps (${matchId})`;
         if (summaryEl) {
-            const gf = info.glicko_forecast || {};
             const cf = info.community_forecast || {};
             if (info.num_teams === 2) {
                 const commHtml = info.bet_count > 0
                     ? `<strong>Team A ${Number(cf.prob_a).toFixed(1)}%</strong> · Remis ${Number(cf.prob_draw).toFixed(1)}% · <strong>Team B ${Number(cf.prob_b).toFixed(1)}%</strong>` +
                       (cf.avg_fairness !== null && cf.avg_fairness !== undefined ? ` <span class="muted">(Fairness: ${Math.round(cf.avg_fairness)}%)</span>` : '')
                     : '<span class="muted">Keine Tipps</span>';
-                const glickoHtml = gf.mode === 'two_team'
-                    ? `<strong>Team A ${Number(gf.prob_a).toFixed(1)}%</strong> · <strong>Team B ${Number(gf.prob_b).toFixed(1)}%</strong>`
-                    : '—';
                 summaryEl.innerHTML =
                     `<div style="display:grid; gap:8px; font-size:12.5px;">` +
                     `<div style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12);">🗳️ <strong>Mitglieder (${info.bet_count}):</strong> ${commHtml}</div>` +
-                    `<div style="padding:8px 10px; border-radius:6px; background:rgba(123,82,197,0.14); border:1px solid rgba(123,82,197,0.35);">🤖 <strong>Glicko-2:</strong> ${glickoHtml}</div>` +
                     `</div>`;
             } else {
                 const commRows = (cf.teams || []).map((t, i) => `${i + 1}. ${esc(t.label)} (Ø ${t.avg_rank ?? '—'})`).join(' · ');
-                const gRows = (gf.teams || []).slice().sort((a, b) => a.rank - b.rank).map(t => `${t.rank}. ${esc(t.label)} (${Number(t.prob).toFixed(1)}%)`).join(' · ');
                 summaryEl.innerHTML =
                     `<div style="display:grid; gap:8px; font-size:12.5px;">` +
                     `<div style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12);">🗳️ <strong>Mitglieder (${info.bet_count}):</strong> ${commRows || 'Keine Tipps'}</div>` +
-                    `<div style="padding:8px 10px; border-radius:6px; background:rgba(123,82,197,0.14); border:1px solid rgba(123,82,197,0.35);">🤖 <strong>Glicko-2:</strong> ${gRows || '—'}</div>` +
                     `</div>`;
             }
         }

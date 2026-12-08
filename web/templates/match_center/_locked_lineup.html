@@ -31,6 +31,9 @@
             >
                 👥 {{ t('match_center.view_all_bets', 'Alle Tipps') }} (<span id="locked-bet-count">{{ locked_lineup.bet_count }}</span>)
             </button>
+            <a href="{{ url_for('stats.nostradamus_challenge') }}" class="secondary" style="padding: 6px 12px; font-size: 12.5px; font-weight: 600; text-decoration: none;">
+                🔮 {{ t('nostradamus.short_link', 'Nostradamus') }}
+            </a>
             {% if has_tier('admin') %}
             <form method="post" style="margin: 0;">
                 <input type="hidden" name="action" value="unlock_lineup">
@@ -70,8 +73,8 @@
         {% endfor %}
     </div>
 
-    <!-- Side-by-Side Forecast Comparison: Community vs. Glicko-2 -->
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;">
+    <!-- Community Forecast Summary -->
+    <div style="margin-top: 16px;">
         <div id="community-forecast-box" style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 12px 14px; cursor: pointer;" onclick="window.openLineupBetsModal && window.openLineupBetsModal()">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                 <strong style="font-size: 13px; color: #80deea;">🗳️ {{ t('match_center.community_forecast_title', 'Mitglieder-Prognose') }}</strong>
@@ -108,35 +111,6 @@
                     </div>
                 {% endif %}
             </div>
-        </div>
-
-        <div style="background: rgba(123, 82, 197, 0.12); border: 1px solid rgba(123, 82, 197, 0.35); border-radius: 8px; padding: 12px 14px;">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                <strong style="font-size: 13px; color: #d1c4e9;">🤖 {{ t('match_center.glicko_forecast_title', 'Glicko-2 Prognose') }}</strong>
-                <span class="muted" style="font-size: 11.5px;">{{ locked_lineup.rating_type | upper }}</span>
-            </div>
-            {% set gf = locked_lineup.glicko_forecast %}
-            {% if gf and gf.mode == 'two_team' %}
-                <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;">
-                    <span style="color: #80deea;">Team A: {{ '%.1f' | format(gf.prob_a) }}%</span>
-                    <span style="color: #ce93d8;">Team B: {{ '%.1f' | format(gf.prob_b) }}%</span>
-                </div>
-                <div style="display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,0.08);">
-                    <div style="width: {{ gf.prob_a }}%; background: #4dd0e1;"></div>
-                    <div style="width: {{ gf.prob_b }}%; background: #ba68c8;"></div>
-                </div>
-            {% elif gf and gf.mode == 'tournament' %}
-                <div style="display: flex; flex-direction: column; gap: 4px; font-size: 12.5px;">
-                    {% for tf in gf.teams | sort(attribute='rank') %}
-                    <div style="display: flex; justify-content: space-between;">
-                        <strong>{{ tf.rank }}. {{ tf.label }}</strong>
-                        <span class="muted">{{ '%.1f' | format(tf.prob) }}% · Rating {{ tf.rating }}</span>
-                    </div>
-                    {% endfor %}
-                </div>
-            {% else %}
-                <span class="muted" style="font-size: 12.5px;">—</span>
-            {% endif %}
         </div>
     </div>
 

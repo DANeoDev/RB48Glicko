@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}
+    RB48 — {{ t('nostradamus.title', 'Nostradamus Challenge') }}
+{% endblock %}
+
+{% block content %}
+<div class="page-header" style="text-align: center; margin-bottom: 24px;">
+    <h1>🔮 {{ t('nostradamus.title', 'Nostradamus Challenge') }}</h1>
+    <p class="muted" style="max-width: 680px; margin: 0 auto;">
+        {{ t('nostradamus.subtitle', 'Wer liest die eingeloggten Teams am besten? Punkte für treffsichere Wahrscheinlichkeiten und Turnier-Platzierungen.') }}
+    </p>
+</div>
+
+<section class="card" style="max-width: 820px; margin: 0 auto 22px; background: rgba(123, 82, 197, 0.1); border: 1px solid rgba(123, 82, 197, 0.35);">
+    <h3 style="margin-top: 0;">📜 {{ t('nostradamus.rules_title', 'Punktewertung') }}</h3>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; font-size: 13px;">
+        <div>
+            <strong>{{ t('nostradamus.rules_2team_title', '2-Team-Spieltag (max. 3 Punkte):') }}</strong>
+            <ul style="margin: 6px 0 0 18px; padding: 0; line-height: 1.55;">
+                <li><strong>3 Pkt</strong>: {{ t('nostradamus.rule_3pt', 'Sieger / Remis mit > 50% getippt') }}</li>
+                <li><strong>2 Pkt</strong>: {{ t('nostradamus.rule_2pt', 'Sieger als höchste Tendenz (≤ 50%) oder Remis ≥ 30%') }}</li>
+                <li><strong>1 Pkt</strong>: {{ t('nostradamus.rule_1pt', 'Bei Remis mindestens 15% auf Unentschieden') }}</li>
+            </ul>
+        </div>
+        <div>
+            <strong>{{ t('nostradamus.rules_tournament_title', 'Turnier-Spieltag (3+ Teams):') }}</strong>
+            <ul style="margin: 6px 0 0 18px; padding: 0; line-height: 1.55;">
+                <li><strong>1 Pkt</strong>: {{ t('nostradamus.rule_tourn_1pt', 'Pro exakt richtig getippter Platzierung (1., 2., 3., ...)') }}</li>
+            </ul>
+        </div>
+    </div>
+</section>
+
+<section class="card" style="max-width: 820px; margin: 0 auto;">
+    {% if leaderboard %}
+    <table class="ratings-table" style="width: 100%; margin: 0;">
+        <thead>
+            <tr>
+                <th>#</th>
+                <th style="text-align: left;">{{ t('stats.player', 'Mitglied') }}</th>
+                <th>{{ t('nostradamus.col_points', 'Punkte') }}</th>
+                <th>{{ t('nostradamus.col_bets', 'Tipps') }}</th>
+                <th>{{ t('nostradamus.col_avg', 'Ø / Tipp') }}</th>
+                <th>{{ t('nostradamus.col_perfect', 'Volltreffer') }}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in leaderboard %}
+            <tr {% if curr_user and curr_user.id == row.user_id %}style="background: rgba(128, 222, 234, 0.1);"{% endif %}>
+                <td><strong>{{ loop.index }}.</strong></td>
+                <td style="text-align: left;">
+                    {% if row.player_id %}
+                        <a href="{{ url_for('stats.player_profile', player_id=row.player_id) }}">{{ row.display_name }}</a>
+                    {% else %}
+                        {{ row.display_name }}
+                    {% endif %}
+                </td>
+                <td><strong style="color: #80deea;">{{ row.points }}</strong></td>
+                <td>{{ row.bets_evaluated }}</td>
+                <td>{{ '%.2f' | format(row.avg_points) }}</td>
+                <td>{{ row.perfect_hits }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="muted" style="text-align: center; margin: 16px 0;">
+        {{ t('nostradamus.empty', 'Noch keine ausgewerteten Tipps vorhanden. Loggt im Match Center Teams ein und tippt vor Anpfiff!') }}
+    </p>
+    {% endif %}
+</section>
+{% endblock %}

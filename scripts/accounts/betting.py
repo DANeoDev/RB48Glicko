@@ -465,3 +465,198 @@ def get_lineups_by_match_ids(acc_conn, match_ids: list[str], current_user_id: in
         for mid in matched_ids:
             result[mid] = summary
     return result
+
+
+def score_two_team_bet(prob_a: float, prob_draw: float, prob_b: float, outcome: str) -> int:
+    """Score a 2-team probability bet (0, 1, 2, or 3 points)."""
+    pa = float(prob_a or 0.0)
+    pd = float(prob_draw or 0.0)
+    pb = float(prob_b or 0.0)
+    if outcome == "a":
+        if pa > 50.0:
+            return 3
+        if pa > pb and pa >= pd:
+            return 2
+        return 0
+    if outcome == "b":
+        if pb > 50.0:
+            return 3
+        if pb > pa and pb >= pd:
+            return 2
+        return 0
+    if outcome == "draw":
+        if pd > 50.0:
+            return 3
+        if pd >= 30.0:
+            return 2
+        if pd >= 15.0:
+            return 1
+        return 0
+    return 0
+
+
+def evaluate_lineup_outcome(lineup: dict, matches_dict: dict, all_teams: dict) -> dict | None:
+    """Determine the actual matchday outcome for a lineup from saved matches, or None if not yet played."""
+    try:
+        teams = json.loads(lineup.get("teams_json") or "[]")
+    except (ValueError, TypeError):
+        return None
+    if len(teams) < 2:
+        return None
+
+    try:
+        linked_ids = json.loads(lineup.get("linked_match_ids_json") or "[]")
+    except (ValueError, TypeError):
+        linked_ids = []
+
+    relevant_mids = [str(m) for m in linked_ids if str(m) in matches_dict]
+    if not relevant_mids:
+        return None
+
+    num_teams = int(lineup.get("num_teams") or len(teams))
+    if num_teams == 2:
+        set_a = set(int(p) for p in teams[0].get("players", []))
+        set_b = set(int(p) for p in teams[1].get("players", []))
+        wins_a = wins_b = 0
+        goals_a_total = goals_b_total = 0
+        for mid in relevant_mids:
+            m = matches_dict[mid]
+            ta, tb = all_teams.get(mid, ([], []))
+            sa, sb = set(ta), set(tb)
+            # Align saved match sides to locked Team A / Team B
+            direct_overlap = len(sa & set_a) + len(sb & set_b)
+            swapped_overlap = len(sa & set_b) + len(sb & set_a)
+            if direct_overlap >= swapped_overlap:
+                ga, gb = int(m["goals_a"]), int(m["goals_b"])
+            else:
+                ga, gb = int(m["goals_b"]), int(m["goals_a"])
+            goals_a_total += ga
+            goals_b_total += gb
+            if ga > gb:
+                wins_a += 1
+            elif gb > ga:
+                wins_b += 1
+
+        if wins_a > wins_b:
+            outcome = "a"
+        elif wins_b > wins_a:
+            outcome = "b"
+        elif goals_a_total > goals_b_total:
+            outcome = "a"
+        elif goals_b_total > goals_a_total:
+            outcome = "b"
+        else:
+            outcome = "draw"
+        return {"mode": "two_team", "outcome": outcome}
+
+    # Tournament (3+ teams)
+    team_sets = {t["label"]: set(int(p) for p in t.get("players", [])) for t in teams}
+    standings = {t["label"]: {"pts": 0, "gd": 0, "gf": 0} for t in teams}
+    for mid in relevant_mids:
+        m = matches_dict[mid]
+        ta, tb = all_teams.get(mid, ([], []))
+        sa, sb = set(ta), set(tb)
+        lbl_a = max(team_sets, key=lambda l: len(team_sets[l] & sa))
+        lbl_b = max(team_sets, key=lambda l: len(team_sets[l] & sb))
+        if lbl_a == lbl_b:
+            continue
+        ga, gb = int(m["goals_a"]), int(m["goals_b"])
+        standings[lbl_a]["gf"] += ga
+        standings[lbl_a]["gd"] += ga - gb
+        standings[lbl_b]["gf"] += gb
+        standings[lbl_b]["gd"] += gb - ga
+        if ga > gb:
+            standings[lbl_a]["pts"] += 3
+        elif gb > ga:
+            standings[lbl_b]["pts"] += 3
+        else:
+            standings[lbl_a]["pts"] += 1
+            standings[lbl_b]["pts"] += 1
+
+    ordered = sorted(
+        standings.keys(),
+        key=lambda l: (standings[l]["pts"], standings[l]["gd"], standings[l]["gf"]),
+        reverse=True,
+    )
+    # Allow tied teams to match any tied rank position
+    rank_sets = [set() for _ in ordered]
+    for idx, lbl in enumerate(ordered):
+        key = (standings[lbl]["pts"], standings[lbl]["gd"], standings[lbl]["gf"])
+        for j, other in enumerate(ordered):
+            if (standings[other]["pts"], standings[other]["gd"], standings[other]["gf"]) == key:
+                rank_sets[j].add(lbl)
+    return {"mode": "tournament", "ordered": ordered, "rank_sets": rank_sets}
+
+
+def get_nostradamus_leaderboard(acc_conn, main_conn) -> list[dict]:
+    """Compute the Nostradamus Challenge leaderboard across all evaluated matchdays."""
+    from scripts.database.db_matches import get_all_match_teams, get_matches
+
+    lineups = acc_conn.execute(
+        "SELECT * FROM match_lineups WHERE linked_match_ids_json IS NOT NULL AND linked_match_ids_json != '[]'"
+    ).fetchall()
+    if not lineups:
+        return []
+
+    matches_dict = get_matches(main_conn)
+    all_teams = get_all_match_teams(main_conn)
+
+    user_totals = {}
+    for l_row in lineups:
+        lineup = dict(l_row)
+        evaluated = evaluate_lineup_outcome(lineup, matches_dict, all_teams)
+        if not evaluated:
+            continue
+
+        bets = acc_conn.execute(
+            """
+            SELECT b.*, u.username, u.attendance_name, u.player_id
+            FROM match_bets b
+            JOIN users u ON u.id = b.user_id
+            WHERE b.lineup_id = ?
+            """,
+            (int(lineup["id"]),),
+        ).fetchall()
+
+        for b in bets:
+            uid = int(b["user_id"])
+            if uid not in user_totals:
+                d_name = (b["attendance_name"] or b["username"] or f"User #{uid}").strip()
+                user_totals[uid] = {
+                    "user_id": uid,
+                    "player_id": b["player_id"],
+                    "display_name": d_name,
+                    "points": 0,
+                    "bets_evaluated": 0,
+                    "perfect_hits": 0,
+                }
+
+            pts = 0
+            if evaluated["mode"] == "two_team":
+                pts = score_two_team_bet(b["prob_a"], b["prob_draw"], b["prob_b"], evaluated["outcome"])
+                if pts == 3:
+                    user_totals[uid]["perfect_hits"] += 1
+            else:
+                try:
+                    ranks = json.loads(b["tournament_ranks_json"] or "[]")
+                except (ValueError, TypeError):
+                    ranks = []
+                rank_sets = evaluated["rank_sets"]
+                for idx, lbl in enumerate(ranks):
+                    if idx < len(rank_sets) and lbl in rank_sets[idx]:
+                        pts += 1
+                if rank_sets and pts == len(rank_sets):
+                    user_totals[uid]["perfect_hits"] += 1
+
+            user_totals[uid]["points"] += pts
+            user_totals[uid]["bets_evaluated"] += 1
+
+    board = []
+    for entry in user_totals.values():
+        n_bets = entry["bets_evaluated"]
+        entry["avg_points"] = round(entry["points"] / n_bets, 2) if n_bets > 0 else 0.0
+        board.append(entry)
+
+    board.sort(key=lambda x: (-x["points"], -x["avg_points"], -x["perfect_hits"], x["display_name"].lower()))
+    return board
+
