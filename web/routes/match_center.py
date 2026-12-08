@@ -4,6 +4,15 @@ from scripts.utils.timezone import get_cologne_date_str
 from flask import Blueprint, render_template, request, jsonify
 
 from scripts.accounts.database import get_accounts_connection
+from scripts.accounts.betting import (
+    build_lineup_betting_summary,
+    cast_match_bet,
+    compute_glicko_forecast,
+    get_active_locked_lineup,
+    link_lineup_to_matches,
+    lock_match_lineup,
+    unlock_match_lineup,
+)
 from scripts.database.database import get_connection
 from scripts.database.db_ratings import get_ratings, get_player_calibrated_priors
 from scripts.database.db_matches import get_player_stats
@@ -16,7 +25,7 @@ from scripts.matches.match_entry import (
     CERTAINTY_LEVELS,
     process_new_matches,
 )
-from scripts.matchmaking.matchmaker import generate_match
+from scripts.matchmaking.matchmaker import generate_match, _rating_objects
 from scripts.matchmaking.match_parser import (
     parse_match_image,
     parse_match_text,
@@ -32,7 +41,7 @@ from scripts.planner.database import (
 )
 from web.routes.planner import resolve_active_roster_player_ids
 from web.services.cache import invalidate_stats_cache
-from web.services.security import require_tier, Tier, has_tier
+from web.services.security import require_tier, Tier, has_tier, get_current_user
 
 match_center_bp = Blueprint("match_center", __name__)
 
@@ -480,6 +489,12 @@ def _handle_save_match(data, is_xhr, connection, players):
         processed = process_new_matches(connection)
         invalidate_stats_cache()
 
+        acc_conn = get_accounts_connection()
+        try:
+            link_lineup_to_matches(acc_conn, parsed_matches[0]["date"], parsed_matches[0]["pitch"], created_match_ids)
+        finally:
+            acc_conn.close()
+
         if len(created_match_ids) == 1:
             success = f"Saved: {created_match_ids[0]} and Glicko ratings updated ({processed} match calculated)."
         else:
@@ -568,7 +583,7 @@ def match_center():
             admin_actions = {
                 "parse_image", "parse_source", "resolve_conflicts", "add_parser_alias",
                 "create_parser_player", "ignore_parser_player", "import_planner",
-                "create_player", "save", "save_batch",
+                "create_player", "save", "save_batch", "lock_lineup", "unlock_lineup",
             }
             if action in admin_actions and not has_tier(Tier.ADMIN):
                 if is_xhr:
@@ -639,8 +654,79 @@ def match_center():
                         pitch=pitch,
                         include_gk=include_gk,
                     )
+                    if result and result.get("teams"):
+                        rating_objs = _rating_objects(ratings, selected_ids, rating_type)
+                        result["glicko_forecast"] = compute_glicko_forecast(result["teams"], rating_objs, rating_type)
+                        serializable_teams = [
+                            {
+                                "label": t["label"],
+                                "players": t["players"],
+                                "rating": round(float(t["rating"].rating), 1),
+                                "rd": round(float(t["rating"].rd), 1),
+                                "rating_std": round(float(t.get("rating_std", 0.0)), 1),
+                                "considered_positions": t.get("considered_positions", {}),
+                            }
+                            for t in result["teams"]
+                        ]
+                        result["teams_json"] = json.dumps(serializable_teams)
                 else:
                     error = f"Für {num_teams} Teams müssen mindestens {num_teams} Spieler ausgewählt sein."
+
+            elif action == "lock_lineup":
+                try:
+                    raw_teams_json = request.form.get("teams_json", "[]")
+                    teams_payload = json.loads(raw_teams_json)
+                    if not isinstance(teams_payload, list) or len(teams_payload) < 2:
+                        raise ValueError("Ungültige Team-Daten zum Einloggen.")
+                    lock_date = (request.form.get("lock_match_date") or "").strip()[:10] or get_cologne_date_str()
+                    lock_time = (request.form.get("lock_kickoff_time") or "20:00").strip()[:5]
+                    if len(lock_time) != 5 or ":" not in lock_time:
+                        lock_time = "20:00"
+                    kickoff_at = f"{lock_date} {lock_time}"
+                    lock_pitch = (request.form.get("pitch") or pitch or "box").strip().lower()
+                    if lock_pitch not in ("box", "hf"):
+                        lock_pitch = "box"
+                    lock_num_teams = max(2, len(teams_payload))
+                    lock_rating_type = (request.form.get("rating_type") or rating_type or "total").strip().lower()
+                    raw_ev_id = request.form.get("planner_event_id")
+                    planner_ev_id = int(raw_ev_id) if raw_ev_id and str(raw_ev_id).isdigit() else None
+                    lock_title = (request.form.get("lineup_title") or "").strip() or (
+                        current_planner_event.get("title") if current_planner_event else "Spieltag"
+                    )
+                    all_pids = [int(p) for t in teams_payload for p in t.get("players", [])]
+                    rating_objs = _rating_objects(ratings, all_pids, lock_rating_type)
+                    g_forecast = compute_glicko_forecast(teams_payload, rating_objs, lock_rating_type)
+                    curr_user = get_current_user()
+                    acc_conn = get_accounts_connection()
+                    try:
+                        lock_match_lineup(
+                            acc_conn,
+                            match_date=lock_date,
+                            pitch=lock_pitch,
+                            num_teams=lock_num_teams,
+                            rating_type=lock_rating_type,
+                            kickoff_at=kickoff_at,
+                            teams=teams_payload,
+                            glicko_forecast=g_forecast,
+                            planner_event_id=planner_ev_id,
+                            title=lock_title,
+                            created_by_user_id=curr_user["id"] if curr_user else None,
+                        )
+                    finally:
+                        acc_conn.close()
+                    success = f"Teams für den {lock_date} ({lock_time} Uhr) eingeloggt! Mitglieder können jetzt abstimmen."
+                except (ValueError, TypeError) as exc:
+                    error = str(exc)
+
+            elif action == "unlock_lineup":
+                raw_lid = request.form.get("lineup_id")
+                if raw_lid and str(raw_lid).isdigit():
+                    acc_conn = get_accounts_connection()
+                    try:
+                        unlock_match_lineup(acc_conn, int(raw_lid))
+                    finally:
+                        acc_conn.close()
+                    success = "Eingeloggte Teams wurden entsperrt."
 
         match_date = imported_planner_date or request.form.get("date", request.args.get("date", request.form.get("parsed_match_date", get_cologne_date_str())))
         if parse_result and parse_result.get("match_date"):
@@ -706,6 +792,30 @@ def match_center():
 
         next_id = next_match_id(connection, match_date)
 
+        curr_user = get_current_user()
+        locked_lineup = None
+        acc_conn = get_accounts_connection()
+        try:
+            raw_locked = get_active_locked_lineup(acc_conn)
+            if raw_locked:
+                locked_lineup = build_lineup_betting_summary(
+                    acc_conn,
+                    raw_locked,
+                    current_user_id=curr_user["id"] if curr_user else None,
+                )
+        finally:
+            acc_conn.close()
+
+        if locked_lineup and not team_a and not team_b and action not in ("save", "create_player"):
+            if locked_lineup["num_teams"] == 2 and len(locked_lineup["teams"]) >= 2:
+                team_a = [int(p) for p in locked_lineup["teams"][0].get("players", []) if int(p) in players]
+                team_b = [int(p) for p in locked_lineup["teams"][1].get("players", []) if int(p) in players]
+            if locked_lineup.get("match_date"):
+                match_date = locked_lineup["match_date"]
+                next_id = next_match_id(connection, match_date)
+            if locked_lineup.get("pitch") in ("box", "hf"):
+                pitch = locked_lineup["pitch"]
+
         return render_template(
             "match_center.html",
             players=players,
@@ -713,6 +823,7 @@ def match_center():
             ratings=ratings,
             selected_ids=selected_ids,
             result=result,
+            locked_lineup=locked_lineup,
             mode=mode,
             pitch=pitch,
             num_teams=num_teams,
@@ -742,3 +853,32 @@ def match_center():
         )
     finally:
         connection.close()
+
+
+@match_center_bp.route("/api/match-center/lineups/<int:lineup_id>/bet", methods=["POST"])
+@require_tier(Tier.USER)
+def api_cast_lineup_bet(lineup_id: int):
+    user = get_current_user()
+    if not user:
+        return jsonify({"success": False, "error": "Bitte melde dich an, um zu tippen."}), 401
+
+    data = request.get_json(silent=True) or request.form
+    acc_conn = get_accounts_connection()
+    try:
+        cast_match_bet(
+            acc_conn,
+            lineup_id,
+            user["id"],
+            prob_a=data.get("prob_a"),
+            prob_draw=data.get("prob_draw"),
+            prob_b=data.get("prob_b"),
+            tournament_ranks=data.get("tournament_ranks"),
+        )
+        from scripts.accounts.betting import get_lineup_by_id
+        lineup = get_lineup_by_id(acc_conn, lineup_id)
+        summary = build_lineup_betting_summary(acc_conn, lineup, current_user_id=user["id"])
+        return jsonify({"success": True, "summary": summary})
+    except ValueError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
+    finally:
+        acc_conn.close()

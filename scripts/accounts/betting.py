@@ -1,0 +1,467 @@
+"""Lineup locking and community vs. Glicko-2 match betting helpers."""
+
+from __future__ import annotations
+
+from datetime import datetime
+import json
+
+from scripts.glicko.glicko2 import expected_score
+from scripts.glicko.glicko2_calculator import calculate_team_rating
+from scripts.utils.timezone import COLOGNE_TZ, get_cologne_now, get_cologne_timestamp_str
+
+
+def parse_kickoff_datetime(kickoff_str: str) -> datetime:
+    """Parse a kickoff timestamp (YYYY-MM-DD HH:MM or YYYY-MM-DDTHH:MM or YYYY-MM-DD) in Europe/Berlin."""
+    raw = str(kickoff_str or "").strip().replace("T", " ")
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
+        try:
+            dt = datetime.strptime(raw[:19] if fmt.endswith("%S") else raw[:16] if fmt.endswith("%M") else raw[:10], fmt)
+            if fmt == "%Y-%m-%d":
+                dt = dt.replace(hour=20, minute=0, second=0)
+            return dt.replace(tzinfo=COLOGNE_TZ)
+        except ValueError:
+            continue
+    return get_cologne_now()
+
+
+def is_lineup_betting_open(kickoff_str: str, now_dt: datetime | None = None) -> bool:
+    """Return True if current time is strictly before kickoff."""
+    if now_dt is None:
+        now_dt = get_cologne_now()
+    elif now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=COLOGNE_TZ)
+    return now_dt < parse_kickoff_datetime(kickoff_str)
+
+
+def compute_glicko_forecast(teams_payload: list[dict], rating_objs: dict, rating_type: str) -> dict:
+    """Compute Glicko-2 pre-match win probabilities for 2 teams or tournament rankings for 3+ teams."""
+    if not teams_payload or len(teams_payload) < 2:
+        return {}
+
+    team_stats = []
+    for t in teams_payload:
+        pids = [int(p) for p in t.get("players", [])]
+        if pids:
+            tr = calculate_team_rating(pids, len(pids), rating_objs, rating_type)
+            r_val, rd_val = float(tr.rating), float(tr.rd)
+        else:
+            r_val, rd_val = 1500.0, 200.0
+        team_stats.append({
+            "label": t.get("label", "Team"),
+            "size": max(1, len(pids)),
+            "rating": r_val,
+            "rd": rd_val,
+        })
+
+    if len(team_stats) == 2:
+        a, b = team_stats[0], team_stats[1]
+        s_a = expected_score(a["rating"], b["rating"], b["rd"], team_size=a["size"])
+        s_b = expected_score(b["rating"], a["rating"], a["rd"], team_size=b["size"])
+        total = s_a + s_b
+        prob_a = round((s_a / total) * 100.0, 1) if total > 0 else 50.0
+        prob_b = round(100.0 - prob_a, 1)
+        return {
+            "mode": "two_team",
+            "prob_a": prob_a,
+            "prob_b": prob_b,
+            "rating_a": round(a["rating"], 1),
+            "rating_b": round(b["rating"], 1),
+        }
+
+    # Tournament (3+ teams): average pairwise expected score normalized to 100%
+    raw_scores = []
+    for i, ti in enumerate(team_stats):
+        pair_sum = 0.0
+        for j, tj in enumerate(team_stats):
+            if i == j:
+                continue
+            pair_sum += expected_score(ti["rating"], tj["rating"], tj["rd"], team_size=ti["size"])
+        raw_scores.append(pair_sum / max(1, len(team_stats) - 1))
+
+    total_raw = sum(raw_scores) or 1.0
+    sorted_indices = sorted(range(len(team_stats)), key=lambda idx: team_stats[idx]["rating"], reverse=True)
+    ranks = {idx: rank + 1 for rank, idx in enumerate(sorted_indices)}
+
+    teams_out = []
+    for i, ti in enumerate(team_stats):
+        teams_out.append({
+            "label": ti["label"],
+            "prob": round((raw_scores[i] / total_raw) * 100.0, 1),
+            "rank": ranks[i],
+            "rating": round(ti["rating"], 1),
+        })
+
+    return {
+        "mode": "tournament",
+        "teams": teams_out,
+    }
+
+
+def _count_eligible_voters(acc_conn) -> int:
+    row = acc_conn.execute(
+        "SELECT COUNT(*) AS cnt FROM users WHERE is_approved = 1 AND username NOT LIKE '_mvp_proxy_%'"
+    ).fetchone()
+    return int(row["cnt"]) if row else 0
+
+
+def _sync_lineup_participation(acc_conn, lineup_id: int) -> tuple[int, int, float]:
+    """Recalculate actual_voter_count and participation_rate on both match_lineups and match_bets."""
+    lineup_row = acc_conn.execute(
+        "SELECT eligible_voter_count FROM match_lineups WHERE id = ?",
+        (int(lineup_id),),
+    ).fetchone()
+    eligible = int(lineup_row["eligible_voter_count"]) if lineup_row and lineup_row["eligible_voter_count"] else 0
+    if eligible <= 0:
+        eligible = _count_eligible_voters(acc_conn)
+
+    cnt_row = acc_conn.execute(
+        "SELECT COUNT(*) AS cnt FROM match_bets WHERE lineup_id = ?",
+        (int(lineup_id),),
+    ).fetchone()
+    actual = int(cnt_row["cnt"]) if cnt_row else 0
+    rate = round(min(1.0, actual / max(1, eligible)), 4) if eligible > 0 else 0.0
+
+    acc_conn.execute(
+        """
+        UPDATE match_lineups
+        SET eligible_voter_count = ?, actual_voter_count = ?, participation_rate = ?
+        WHERE id = ?
+        """,
+        (eligible, actual, rate, int(lineup_id)),
+    )
+    acc_conn.execute(
+        """
+        UPDATE match_bets
+        SET lineup_voter_count = ?, lineup_participation_rate = ?
+        WHERE lineup_id = ?
+        """,
+        (actual, rate, int(lineup_id)),
+    )
+    return eligible, actual, rate
+
+
+def lock_match_lineup(
+    acc_conn,
+    *,
+    match_date: str,
+    pitch: str,
+    num_teams: int,
+    rating_type: str,
+    kickoff_at: str,
+    teams: list[dict],
+    glicko_forecast: dict,
+    planner_event_id: int | None = None,
+    title: str | None = None,
+    created_by_user_id: int | None = None,
+) -> int:
+    """Lock generated teams for a matchday so members can place bets and admins get prefilled teams."""
+    now_iso = get_cologne_timestamp_str()
+    eligible_count = _count_eligible_voters(acc_conn)
+    # Mark any previously active 'locked' lineups as 'archived' so one current lineup stays active
+    acc_conn.execute(
+        "UPDATE match_lineups SET status = 'archived', updated_at = ? WHERE status = 'locked'",
+        (now_iso,),
+    )
+    cur = acc_conn.execute(
+        """
+        INSERT INTO match_lineups (
+            match_date, pitch, num_teams, rating_type, planner_event_id, title,
+            kickoff_at, teams_json, glicko_forecast_json, status, linked_match_ids_json,
+            eligible_voter_count, actual_voter_count, participation_rate,
+            created_by_user_id, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'locked', '[]', ?, 0, 0.0, ?, ?, ?)
+        """,
+        (
+            str(match_date)[:10],
+            (pitch or "box").lower(),
+            int(num_teams),
+            (rating_type or "total").lower(),
+            planner_event_id,
+            title,
+            str(kickoff_at).strip(),
+            json.dumps(teams),
+            json.dumps(glicko_forecast or {}),
+            eligible_count,
+            created_by_user_id,
+            now_iso,
+            now_iso,
+        ),
+    )
+    acc_conn.commit()
+    return int(cur.lastrowid)
+
+
+def unlock_match_lineup(acc_conn, lineup_id: int) -> bool:
+    """Unlock an active locked lineup."""
+    now_iso = get_cologne_timestamp_str()
+    cur = acc_conn.execute(
+        "UPDATE match_lineups SET status = 'unlocked', updated_at = ? WHERE id = ? AND status = 'locked'",
+        (now_iso, int(lineup_id)),
+    )
+    acc_conn.commit()
+    return cur.rowcount > 0
+
+
+def get_lineup_by_id(acc_conn, lineup_id: int) -> dict | None:
+    row = acc_conn.execute("SELECT * FROM match_lineups WHERE id = ?", (int(lineup_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def get_active_locked_lineup(acc_conn) -> dict | None:
+    """Return the most recent active 'locked' lineup."""
+    row = acc_conn.execute(
+        "SELECT * FROM match_lineups WHERE status = 'locked' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def link_lineup_to_matches(acc_conn, match_date: str, pitch: str, match_ids: list[str]) -> int | None:
+    """Link saved match_ids to the matching locked/completed lineup for that date and pitch."""
+    if not match_ids:
+        return None
+    norm_date = str(match_date)[:10]
+    norm_pitch = (pitch or "box").strip().lower()
+    row = acc_conn.execute(
+        """
+        SELECT * FROM match_lineups
+        WHERE match_date = ? AND pitch = ? AND status IN ('locked', 'completed')
+        ORDER BY id DESC LIMIT 1
+        """,
+        (norm_date, norm_pitch),
+    ).fetchone()
+    if not row:
+        return None
+
+    try:
+        existing = json.loads(row["linked_match_ids_json"] or "[]")
+    except (ValueError, TypeError):
+        existing = []
+    merged = list(dict.fromkeys([str(m) for m in existing] + [str(m) for m in match_ids]))
+    now_iso = get_cologne_timestamp_str()
+    acc_conn.execute(
+        """
+        UPDATE match_lineups
+        SET linked_match_ids_json = ?, status = 'completed', updated_at = ?
+        WHERE id = ?
+        """,
+        (json.dumps(merged), now_iso, int(row["id"])),
+    )
+    acc_conn.commit()
+    return int(row["id"])
+
+
+def cast_match_bet(
+    acc_conn,
+    lineup_id: int,
+    user_id: int,
+    *,
+    prob_a: float | None = None,
+    prob_draw: float | None = None,
+    prob_b: float | None = None,
+    tournament_ranks: list[str] | None = None,
+    now_dt: datetime | None = None,
+) -> dict:
+    """Validate and upsert a user's bet on a locked lineup."""
+    lineup = get_lineup_by_id(acc_conn, lineup_id)
+    if not lineup:
+        raise ValueError("Aufstellung wurde nicht gefunden.")
+    if lineup["status"] not in ("locked", "completed"):
+        raise ValueError("Diese Aufstellung ist nicht mehr aktiv.")
+    if not is_lineup_betting_open(lineup["kickoff_at"], now_dt=now_dt):
+        raise ValueError("Die Tippabgabe ist seit Spielbeginn geschlossen.")
+
+    num_teams = int(lineup["num_teams"] or 2)
+    teams = json.loads(lineup["teams_json"] or "[]")
+    team_labels = [t.get("label") for t in teams]
+
+    perceived_fairness = None
+    ranks_json = None
+
+    if num_teams == 2:
+        try:
+            pa = float(prob_a if prob_a is not None else 0.0)
+            pd = float(prob_draw if prob_draw is not None else 0.0)
+            pb = float(prob_b if prob_b is not None else 0.0)
+        except (TypeError, ValueError):
+            raise ValueError("Ungültige Wahrscheinlichkeitswerte.")
+        if pa < 0 or pd < 0 or pb < 0 or abs((pa + pd + pb) - 100.0) > 0.5:
+            raise ValueError("Die Wahrscheinlichkeiten müssen zusammen 100% ergeben.")
+        # Normalize cleanly to exact 100.0 sum
+        total = pa + pd + pb
+        if total > 0:
+            pa = round(pa * 100.0 / total, 1)
+            pd = round(pd * 100.0 / total, 1)
+            pb = round(100.0 - pa - pd, 1)
+        perceived_fairness = round(max(0.0, 100.0 - abs(pa - pb)), 1)
+    else:
+        pa = pd = pb = None
+        cleaned = [str(x).strip() for x in (tournament_ranks or []) if str(x).strip()]
+        if len(cleaned) != len(team_labels) or set(cleaned) != set(team_labels):
+            raise ValueError("Bitte weise jedem Team genau einen Platz (1., 2., 3., ...) zu.")
+        ranks_json = json.dumps(cleaned)
+
+    now_iso = get_cologne_timestamp_str()
+    acc_conn.execute(
+        """
+        INSERT INTO match_bets (
+            lineup_id, user_id, prob_a, prob_draw, prob_b,
+            tournament_ranks_json, perceived_fairness, created_at, updated_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(lineup_id, user_id) DO UPDATE SET
+            prob_a = excluded.prob_a,
+            prob_draw = excluded.prob_draw,
+            prob_b = excluded.prob_b,
+            tournament_ranks_json = excluded.tournament_ranks_json,
+            perceived_fairness = excluded.perceived_fairness,
+            updated_at = excluded.updated_at
+        """,
+        (int(lineup_id), int(user_id), pa, pd, pb, ranks_json, perceived_fairness, now_iso, now_iso),
+    )
+    eligible, actual, rate = _sync_lineup_participation(acc_conn, int(lineup_id))
+    acc_conn.commit()
+    return {
+        "lineup_id": int(lineup_id),
+        "prob_a": pa,
+        "prob_draw": pd,
+        "prob_b": pb,
+        "tournament_ranks": json.loads(ranks_json) if ranks_json else None,
+        "perceived_fairness": perceived_fairness,
+        "eligible_voter_count": eligible,
+        "actual_voter_count": actual,
+        "participation_rate": rate,
+    }
+
+
+def build_lineup_betting_summary(acc_conn, lineup: dict, current_user_id: int | None = None) -> dict:
+    """Build full lineup + community forecast + Glicko-2 forecast + individual bets payload."""
+    teams = json.loads(lineup["teams_json"] or "[]")
+    glicko_forecast = json.loads(lineup.get("glicko_forecast_json") or "{}")
+    linked_match_ids = json.loads(lineup.get("linked_match_ids_json") or "[]")
+    num_teams = int(lineup["num_teams"] or 2)
+
+    bet_rows = acc_conn.execute(
+        """
+        SELECT b.*, u.username, u.attendance_name
+        FROM match_bets b
+        JOIN users u ON u.id = b.user_id
+        WHERE b.lineup_id = ?
+        ORDER BY b.updated_at DESC, b.id DESC
+        """,
+        (int(lineup["id"]),),
+    ).fetchall()
+
+    bets_list = []
+    user_bet = None
+    for row in bet_rows:
+        display_name = (row["attendance_name"] or row["username"] or f"User #{row['user_id']}").strip()
+        t_ranks = json.loads(row["tournament_ranks_json"]) if row["tournament_ranks_json"] else None
+        item = {
+            "user_id": int(row["user_id"]),
+            "display_name": display_name,
+            "prob_a": row["prob_a"],
+            "prob_draw": row["prob_draw"],
+            "prob_b": row["prob_b"],
+            "tournament_ranks": t_ranks,
+            "perceived_fairness": row["perceived_fairness"],
+            "updated_at": row["updated_at"],
+        }
+        bets_list.append(item)
+        if current_user_id is not None and int(row["user_id"]) == int(current_user_id):
+            user_bet = item
+
+    bet_count = len(bets_list)
+    if num_teams == 2:
+        if bet_count > 0:
+            avg_a = round(sum(b["prob_a"] or 0.0 for b in bets_list) / bet_count, 1)
+            avg_d = round(sum(b["prob_draw"] or 0.0 for b in bets_list) / bet_count, 1)
+            avg_b = round(100.0 - avg_a - avg_d, 1)
+            fair_vals = [b["perceived_fairness"] for b in bets_list if b["perceived_fairness"] is not None]
+            avg_fair = round(sum(fair_vals) / len(fair_vals), 1) if fair_vals else None
+        else:
+            avg_a = avg_d = avg_b = avg_fair = None
+        community_forecast = {
+            "mode": "two_team",
+            "prob_a": avg_a,
+            "prob_draw": avg_d,
+            "prob_b": avg_b,
+            "avg_fairness": avg_fair,
+        }
+    else:
+        team_labels = [t.get("label") for t in teams]
+        rank_sums = {lbl: 0.0 for lbl in team_labels}
+        first_counts = {lbl: 0 for lbl in team_labels}
+        for b in bets_list:
+            for pos_idx, lbl in enumerate(b.get("tournament_ranks") or []):
+                if lbl in rank_sums:
+                    rank_sums[lbl] += (pos_idx + 1)
+                    if pos_idx == 0:
+                        first_counts[lbl] += 1
+        t_summary = []
+        for lbl in team_labels:
+            avg_rank = round(rank_sums[lbl] / bet_count, 2) if bet_count > 0 else None
+            first_pct = round((first_counts[lbl] / bet_count) * 100.0, 1) if bet_count > 0 else None
+            t_summary.append({
+                "label": lbl,
+                "avg_rank": avg_rank,
+                "first_place_pct": first_pct,
+            })
+        t_summary.sort(key=lambda x: (x["avg_rank"] is None, x["avg_rank"] if x["avg_rank"] is not None else 999))
+        community_forecast = {
+            "mode": "tournament",
+            "teams": t_summary,
+        }
+
+    kickoff_dt = parse_kickoff_datetime(lineup["kickoff_at"])
+    return {
+        "id": int(lineup["id"]),
+        "match_date": lineup["match_date"],
+        "pitch": lineup["pitch"],
+        "num_teams": num_teams,
+        "rating_type": lineup["rating_type"],
+        "planner_event_id": lineup["planner_event_id"],
+        "title": lineup["title"] or "Spieltag",
+        "kickoff_at": lineup["kickoff_at"],
+        "kickoff_formatted": kickoff_dt.strftime("%d.%m.%Y um %H:%M Uhr"),
+        "kickoff_short": kickoff_dt.strftime("%d.%m., %H:%M"),
+        "is_betting_open": is_lineup_betting_open(lineup["kickoff_at"]),
+        "status": lineup["status"],
+        "teams": teams,
+        "glicko_forecast": glicko_forecast,
+        "community_forecast": community_forecast,
+        "bet_count": bet_count,
+        "eligible_voter_count": int(lineup.get("eligible_voter_count") or 0),
+        "actual_voter_count": int(lineup.get("actual_voter_count") or bet_count),
+        "participation_rate": float(lineup.get("participation_rate") or 0.0),
+        "user_bet": user_bet,
+        "bets": bets_list,
+        "linked_match_ids": linked_match_ids,
+    }
+
+
+def get_lineups_by_match_ids(acc_conn, match_ids: list[str], current_user_id: int | None = None) -> dict[str, dict]:
+    """Map each match_id to its linked lineup betting summary (if any)."""
+    if not match_ids:
+        return {}
+    rows = acc_conn.execute(
+        """
+        SELECT * FROM match_lineups
+        WHERE linked_match_ids_json IS NOT NULL AND linked_match_ids_json != '[]'
+        ORDER BY id DESC
+        """
+    ).fetchall()
+    wanted = set(str(m) for m in match_ids)
+    result = {}
+    for row in rows:
+        try:
+            linked = json.loads(row["linked_match_ids_json"] or "[]")
+        except (ValueError, TypeError):
+            continue
+        matched_ids = [str(m) for m in linked if str(m) in wanted and str(m) not in result]
+        if not matched_ids:
+            continue
+        summary = build_lineup_betting_summary(acc_conn, dict(row), current_user_id=current_user_id)
+        for mid in matched_ids:
+            result[mid] = summary
+    return result

@@ -181,6 +181,64 @@ def create_account_tables(connection):
     connection.execute("""
         CREATE INDEX IF NOT EXISTS idx_match_mvp_votes_match ON match_mvp_votes(match_id)
     """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS match_lineups (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            match_date TEXT NOT NULL,
+            pitch TEXT NOT NULL DEFAULT 'box',
+            num_teams INTEGER NOT NULL DEFAULT 2,
+            rating_type TEXT NOT NULL DEFAULT 'total',
+            planner_event_id INTEGER,
+            title TEXT,
+            kickoff_at TEXT NOT NULL,
+            teams_json TEXT NOT NULL,
+            glicko_forecast_json TEXT,
+            status TEXT NOT NULL DEFAULT 'locked',
+            linked_match_ids_json TEXT,
+            eligible_voter_count INTEGER NOT NULL DEFAULT 0,
+            actual_voter_count INTEGER NOT NULL DEFAULT 0,
+            participation_rate REAL NOT NULL DEFAULT 0.0,
+            created_by_user_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS match_bets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            lineup_id INTEGER NOT NULL,
+            user_id INTEGER NOT NULL,
+            prob_a REAL,
+            prob_draw REAL,
+            prob_b REAL,
+            tournament_ranks_json TEXT,
+            perceived_fairness REAL,
+            lineup_voter_count INTEGER NOT NULL DEFAULT 0,
+            lineup_participation_rate REAL NOT NULL DEFAULT 0.0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(lineup_id, user_id),
+            FOREIGN KEY (lineup_id) REFERENCES match_lineups(id) ON DELETE CASCADE,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_match_bets_lineup ON match_bets(lineup_id)
+    """)
+
+    lineup_cols = {row["name"] for row in connection.execute("PRAGMA table_info(match_lineups)").fetchall()}
+    if "eligible_voter_count" not in lineup_cols:
+        connection.execute("ALTER TABLE match_lineups ADD COLUMN eligible_voter_count INTEGER NOT NULL DEFAULT 0")
+    if "actual_voter_count" not in lineup_cols:
+        connection.execute("ALTER TABLE match_lineups ADD COLUMN actual_voter_count INTEGER NOT NULL DEFAULT 0")
+    if "participation_rate" not in lineup_cols:
+        connection.execute("ALTER TABLE match_lineups ADD COLUMN participation_rate REAL NOT NULL DEFAULT 0.0")
+
+    bet_cols = {row["name"] for row in connection.execute("PRAGMA table_info(match_bets)").fetchall()}
+    if "lineup_voter_count" not in bet_cols:
+        connection.execute("ALTER TABLE match_bets ADD COLUMN lineup_voter_count INTEGER NOT NULL DEFAULT 0")
+    if "lineup_participation_rate" not in bet_cols:
+        connection.execute("ALTER TABLE match_bets ADD COLUMN lineup_participation_rate REAL NOT NULL DEFAULT 0.0")
 
     # Column migrations for existing tables
     cursor = connection.execute("PRAGMA table_info(users)")

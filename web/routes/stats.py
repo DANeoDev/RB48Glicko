@@ -12,6 +12,7 @@ import math
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from scripts.utils.timezone import COLOGNE_TZ, get_cologne_now
+from scripts.accounts.betting import get_lineups_by_match_ids
 from scripts.accounts.database import (
     get_accounts_connection,
     get_opted_out_player_ids,
@@ -433,6 +434,11 @@ def match_history():
         user_mvp_votes = {}
         if curr_user and curr_user.get("id"):
             user_mvp_votes = get_user_mvp_votes_for_matches(acc_conn, curr_user["id"], match_ids=all_needed_mids)
+        match_betting_map = get_lineups_by_match_ids(
+            acc_conn,
+            all_needed_mids,
+            current_user_id=curr_user["id"] if curr_user and curr_user.get("id") else None,
+        )
     finally:
         acc_conn.close()
 
@@ -562,6 +568,7 @@ def match_history():
         opted_out_player_ids=opted_out_player_ids,
         is_webmaster=has_tier(Tier.WEBMASTER),
         match_voting_status=match_voting_status,
+        match_betting_map=match_betting_map,
         curr_user=curr_user,
     )
 

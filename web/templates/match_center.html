@@ -34,6 +34,7 @@
     {% if has_tier('admin') %}
         {% include "match_center/_parser.html" %}
     {% endif %}
+    {% include "match_center/_locked_lineup.html" %}
     {% include "match_center/_matchmaker.html" %}
     {% include "match_center/_suggested_teams.html" %}
     {% if has_tier('admin') %}

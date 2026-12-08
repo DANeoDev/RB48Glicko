@@ -120,24 +120,46 @@
                 {{ '%.0f' | format(result.pair_familiarity * 100) }}%
             {% endif %}
             {% endif %}
+            {% if result.glicko_forecast and result.glicko_forecast.mode == 'two_team' %}
+            <br>
+            <strong>🤖 {{ t('match_center.glicko_forecast_title', 'Glicko-2 Prognose') }}:</strong>
+            Team A {{ '%.1f' | format(result.glicko_forecast.prob_a) }}% · Team B {{ '%.1f' | format(result.glicko_forecast.prob_b) }}%
+            {% endif %}
 
         </div>
 
 
         {% if has_tier('admin') %}
-        <div class="actions" style="margin-top: 18px;">
-            {% if not result.num_teams or result.num_teams == 2 %}
-            <button
-                type="button"
-                class="primary"
-                id="transfer-teams-btn"
-            >
-                {{ t('match_center.use_teams_btn', '↓ Use these teams in Match Entry') }}
-            </button>
-            {% else %}
-            <span class="muted" style="font-size: 12.5px;">
-                🏆 {{ t('match_center.tournament_transfer_hint', 'Turniermodus ({n} Teams): Trage die einzelnen Begegnungen unten im Spielformular ein.', n=result.num_teams) }}
-            </span>
+        <div class="actions" style="margin-top: 18px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+            <div>
+                {% if not result.num_teams or result.num_teams == 2 %}
+                <button
+                    type="button"
+                    class="primary"
+                    id="transfer-teams-btn"
+                >
+                    {{ t('match_center.use_teams_btn', '↓ Use these teams in Match Entry') }}
+                </button>
+                {% else %}
+                <span class="muted" style="font-size: 12.5px;">
+                    🏆 {{ t('match_center.tournament_transfer_hint', 'Turniermodus ({n} Teams): Trage die einzelnen Begegnungen unten im Spielformular ein.', n=result.num_teams) }}
+                </span>
+                {% endif %}
+            </div>
+            {% if result.teams_json %}
+            <form method="post" style="margin: 0; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;" data-scroll-target="#locked-lineup-card">
+                <input type="hidden" name="action" value="lock_lineup">
+                <input type="hidden" name="teams_json" value="{{ result.teams_json }}">
+                <input type="hidden" name="pitch" value="{{ result.pitch or pitch }}">
+                <input type="hidden" name="rating_type" value="{{ 'total' if mode == 'total' else (result.pitch or pitch) }}">
+                <input type="hidden" name="planner_event_id" value="{{ current_planner_event.id if current_planner_event else '' }}">
+                <input type="hidden" name="lineup_title" value="{{ current_planner_event.title if current_planner_event else 'Spieltag' }}">
+                <input type="date" name="lock_match_date" value="{{ current_planner_event.date_prefix if current_planner_event else match_date }}" style="width: auto; padding: 5px 8px; font-size: 12px; border-radius: 6px;" aria-label="{{ t('match_center.match_date_label', 'Spieldatum') }}">
+                <input type="time" name="lock_kickoff_time" value="{{ current_planner_event.event_date[11:16] if current_planner_event and (current_planner_event.event_date | length) >= 16 else '20:00' }}" style="width: auto; padding: 5px 8px; font-size: 12px; border-radius: 6px;" aria-label="{{ t('match_center.kickoff_time_label', 'Anpfiff') }}">
+                <button type="submit" class="secondary" id="lock-lineup-btn" style="border-color: rgba(128, 222, 234, 0.5); color: #80deea; font-weight: 700;">
+                    🔒 {{ t('match_center.lock_lineup_btn', 'Teams einloggen') }}
+                </button>
+            </form>
             {% endif %}
         </div>
         {% endif %}

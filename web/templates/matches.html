@@ -192,6 +192,7 @@
             {% set can_vote = v_status.get("can_vote", False) %}
             {% set show_voting_ui = v_status.get("show_voting_ui", (v_status.get("is_open") and v_status.get("is_last_match_of_day", True))) %}
             {% set user_vote = v_status.get("user_vote") %}
+            {% set bet_info = match_betting_map.get(match["match_id"]) if match_betting_map else None %}
             <div class="match" {% if match.date != prev_date.val %}id="d-{{ match.date }}" data-match-date="{{ match.date }}"{% set prev_date.val = match.date %}{% endif %} data-match-id="{{ match['match_id'] }}" data-can-vote="{{ 'true' if can_vote else 'false' }}" data-show-voting-ui="{{ 'true' if show_voting_ui else 'false' }}" data-user-voted="{{ 'true' if user_vote else 'false' }}">
                 <div class="match-header" style="display: flex; justify-content: space-between; align-items: center;">
                     <div>
@@ -218,6 +219,21 @@
                                 onclick="event.stopPropagation(); window.openMvpResultsModal && window.openMvpResultsModal('{{ match['match_id'] }}');"
                             >
                                 ⭐ {% if user_vote %}{% if v_status.get('is_box_session') %}{{ t('matches.box_mvp_voted_badge', 'Box-MVP gewählt') }}{% else %}{{ t('matches.mvp_voted_badge', 'MVP gewählt') }}{% endif %}{% else %}{% if v_status.get('is_box_session') %}{{ t('matches.box_mvp_results_badge', 'Box-MVP Ergebnis') }}{% else %}{{ t('matches.mvp_results_badge', 'MVP-Ergebnis') }}{% endif %}{% endif %}
+                            </button>
+                        {% endif %}
+                        {% if bet_info %}
+                            <button
+                                type="button"
+                                class="match-mvp-btn results match-bet-history-btn"
+                                data-match-id="{{ match['match_id'] }}"
+                                title="{{ t('matches.bet_history_btn_title', 'Mitglieder-Prognose vs. Glicko-2 Prognose anzeigen') }}"
+                                onclick="event.stopPropagation(); window.openHistoryBetsModal && window.openHistoryBetsModal('{{ match['match_id'] }}');"
+                            >
+                                {% if bet_info.num_teams == 2 and bet_info.bet_count > 0 %}
+                                    🎲 {{ '%.0f' | format(bet_info.community_forecast.prob_a) }}% · 🤖 {{ '%.0f' | format(bet_info.glicko_forecast.prob_a) }}% ({{ bet_info.bet_count }})
+                                {% else %}
+                                    🎲 {{ t('matches.bet_history_badge', 'Tipps') }} ({{ bet_info.bet_count }})
+                                {% endif %}
                             </button>
                         {% endif %}
                         {% if has_tier('admin') %}
@@ -453,6 +469,17 @@
     </div>
 </div>
 {% endif %}
+
+<div class="modal-bg" id="history-bets-modal" style="display: none;">
+    <div class="modal mvp-modal-card" role="dialog" aria-modal="true" style="max-width: 560px; width: 92vw;">
+        <div class="mvp-modal-header">
+            <h3 id="history-bets-modal-title">🎲 {{ t('matches.bet_history_modal_title', 'Prognose & Tipps') }}</h3>
+            <button type="button" class="mvp-modal-close" id="btn-close-history-bets">&times;</button>
+        </div>
+        <div id="history-bets-summary" style="margin-bottom: 14px;"></div>
+        <div id="history-bets-list" style="max-height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+    </div>
+</div>
 
 <div class="modal-bg" id="mvp-vote-modal" style="display: none;">
     <div class="modal mvp-modal-card" role="dialog" aria-modal="true" aria-labelledby="mvp-modal-title">
@@ -1522,6 +1549,72 @@ function handlePageJump(e) {
 window.handlePageJump = handlePageJump;
 
 const timelineData = {{ timeline_data | tojson }};
+window.matchBettingMap = {{ (match_betting_map or {}) | tojson }};
+(function() {
+    const modal = document.getElementById('history-bets-modal');
+    const closeBtn = document.getElementById('btn-close-history-bets');
+    const titleEl = document.getElementById('history-bets-modal-title');
+    const summaryEl = document.getElementById('history-bets-summary');
+    const listEl = document.getElementById('history-bets-list');
+
+    function esc(t) {
+        const d = document.createElement('div');
+        d.textContent = t || '';
+        return d.innerHTML;
+    }
+
+    function closeHistoryModal() {
+        if (modal) modal.style.display = 'none';
+    }
+    if (closeBtn) closeBtn.addEventListener('click', closeHistoryModal);
+    if (modal) modal.addEventListener('click', (e) => { if (e.target === modal) closeHistoryModal(); });
+
+    window.openHistoryBetsModal = function(matchId) {
+        const info = (window.matchBettingMap || {})[matchId];
+        if (!info || !modal) return;
+        if (titleEl) titleEl.textContent = `🎲 Prognose & Tipps (${matchId})`;
+        if (summaryEl) {
+            const gf = info.glicko_forecast || {};
+            const cf = info.community_forecast || {};
+            if (info.num_teams === 2) {
+                const commHtml = info.bet_count > 0
+                    ? `<strong>Team A ${Number(cf.prob_a).toFixed(1)}%</strong> · Remis ${Number(cf.prob_draw).toFixed(1)}% · <strong>Team B ${Number(cf.prob_b).toFixed(1)}%</strong>` +
+                      (cf.avg_fairness !== null && cf.avg_fairness !== undefined ? ` <span class="muted">(Fairness: ${Math.round(cf.avg_fairness)}%)</span>` : '')
+                    : '<span class="muted">Keine Tipps</span>';
+                const glickoHtml = gf.mode === 'two_team'
+                    ? `<strong>Team A ${Number(gf.prob_a).toFixed(1)}%</strong> · <strong>Team B ${Number(gf.prob_b).toFixed(1)}%</strong>`
+                    : '—';
+                summaryEl.innerHTML =
+                    `<div style="display:grid; gap:8px; font-size:12.5px;">` +
+                    `<div style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12);">🗳️ <strong>Mitglieder (${info.bet_count}):</strong> ${commHtml}</div>` +
+                    `<div style="padding:8px 10px; border-radius:6px; background:rgba(123,82,197,0.14); border:1px solid rgba(123,82,197,0.35);">🤖 <strong>Glicko-2:</strong> ${glickoHtml}</div>` +
+                    `</div>`;
+            } else {
+                const commRows = (cf.teams || []).map((t, i) => `${i + 1}. ${esc(t.label)} (Ø ${t.avg_rank ?? '—'})`).join(' · ');
+                const gRows = (gf.teams || []).slice().sort((a, b) => a.rank - b.rank).map(t => `${t.rank}. ${esc(t.label)} (${Number(t.prob).toFixed(1)}%)`).join(' · ');
+                summaryEl.innerHTML =
+                    `<div style="display:grid; gap:8px; font-size:12.5px;">` +
+                    `<div style="padding:8px 10px; border-radius:6px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12);">🗳️ <strong>Mitglieder (${info.bet_count}):</strong> ${commRows || 'Keine Tipps'}</div>` +
+                    `<div style="padding:8px 10px; border-radius:6px; background:rgba(123,82,197,0.14); border:1px solid rgba(123,82,197,0.35);">🤖 <strong>Glicko-2:</strong> ${gRows || '—'}</div>` +
+                    `</div>`;
+            }
+        }
+        if (listEl) {
+            const bets = info.bets || [];
+            if (bets.length === 0) {
+                listEl.innerHTML = '<div class="muted">Keine einzelnen Tipps vorhanden.</div>';
+            } else {
+                listEl.innerHTML = bets.map(b => {
+                    const txt = info.num_teams === 2
+                        ? `A: ${Number(b.prob_a).toFixed(0)}% · U: ${Number(b.prob_draw).toFixed(0)}% · B: ${Number(b.prob_b).toFixed(0)}%`
+                        : esc((b.tournament_ranks || []).map((l, i) => `${i + 1}. ${l}`).join(' · '));
+                    return `<div style="display:flex; justify-content:space-between; padding:7px 10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:6px; font-size:12.5px;"><strong>${esc(b.display_name)}</strong><span>${txt}</span></div>`;
+                }).join('');
+            }
+        }
+        modal.style.display = 'flex';
+    };
+})();
 window.timeScrollbar = new RB48TimeScrollbar({
     pageType: 'matches',
     data: timelineData

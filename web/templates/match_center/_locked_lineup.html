@@ -1,0 +1,443 @@
+{% if locked_lineup %}
+<section class="card" id="locked-lineup-card" style="border: 1px solid rgba(128, 222, 234, 0.45); background: linear-gradient(180deg, rgba(128, 222, 234, 0.08) 0%, rgba(27, 16, 51, 0.65) 100%);">
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 14px;">
+        <div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <h2 style="margin: 0;">🔒 {{ locked_lineup.title }}</h2>
+                <span style="font-size: 11px; background: rgba(128, 222, 234, 0.16); color: #80deea; border: 1px solid rgba(128, 222, 234, 0.35); padding: 2px 8px; border-radius: 12px; font-weight: 700;">
+                    {{ locked_lineup.pitch | upper }} · {{ locked_lineup.num_teams }} Teams
+                </span>
+                {% if locked_lineup.is_betting_open %}
+                    <span style="font-size: 11px; background: rgba(40, 167, 69, 0.2); color: #88ff88; border: 1px solid rgba(40, 167, 69, 0.45); padding: 2px 8px; border-radius: 12px; font-weight: 700;">
+                        🎲 {{ t('match_center.betting_open_badge', 'Tipps offen bis') }} {{ locked_lineup.kickoff_short }}
+                    </span>
+                {% else %}
+                    <span style="font-size: 11px; background: rgba(255, 193, 7, 0.15); color: #ffe082; border: 1px solid rgba(255, 193, 7, 0.4); padding: 2px 8px; border-radius: 12px; font-weight: 700;">
+                        ⏱️ {{ t('match_center.betting_closed_badge', 'Tipps geschlossen (Anpfiff:') }} {{ locked_lineup.kickoff_short }})
+                    </span>
+                {% endif %}
+            </div>
+            <div class="muted" style="font-size: 12px; margin-top: 4px;">
+                {{ locked_lineup.match_date }} · {{ t('match_center.kickoff_label', 'Anpfiff:') }} {{ locked_lineup.kickoff_formatted }}
+            </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <button
+                type="button"
+                class="secondary"
+                id="btn-open-lineup-bets-modal"
+                onclick="window.openLineupBetsModal && window.openLineupBetsModal()"
+                style="padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;"
+            >
+                👥 {{ t('match_center.view_all_bets', 'Alle Tipps') }} (<span id="locked-bet-count">{{ locked_lineup.bet_count }}</span>)
+            </button>
+            {% if has_tier('admin') %}
+            <form method="post" style="margin: 0;">
+                <input type="hidden" name="action" value="unlock_lineup">
+                <input type="hidden" name="lineup_id" value="{{ locked_lineup.id }}">
+                <button type="submit" class="secondary" style="padding: 6px 12px; font-size: 12.5px; cursor: pointer; border-color: rgba(220, 53, 69, 0.45); color: #ff9999;">
+                    🔓 {{ t('match_center.unlock_lineup_btn', 'Entsperren') }}
+                </button>
+            </form>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Locked Teams Display -->
+    <div class="teams" {% if locked_lineup.num_teams > 2 %}style="grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));"{% endif %}>
+        {% for tinfo in locked_lineup.teams %}
+        <div class="team">
+            <h3 style="margin-top: 0;">{{ tinfo.label }}</h3>
+            <ul>
+                {% for pid in tinfo.players %}
+                <li>
+                    {{ players[pid].aliases[0] if pid in players and players[pid].aliases else 'Player ' ~ pid }}
+                    {% if tinfo.considered_positions and tinfo.considered_positions.get(pid | string) %}
+                        <span class="position-info">({{ tinfo.considered_positions.get(pid | string) }})</span>
+                    {% elif tinfo.considered_positions and tinfo.considered_positions.get(pid) %}
+                        <span class="position-info">({{ tinfo.considered_positions.get(pid) }})</span>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% if has_tier('glicko_user') and tinfo.rating is defined %}
+            <div class="muted" style="font-size: 12px;">
+                <strong>{{ t('player.current_rating', 'Rating') }}:</strong> {{ '%.1f' | format(tinfo.rating) }}
+                {% if tinfo.rd is defined %} · <strong>{{ t('stats.rd', 'RD') }}:</strong> {{ '%.1f' | format(tinfo.rd) }}{% endif %}
+            </div>
+            {% endif %}
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- Side-by-Side Forecast Comparison: Community vs. Glicko-2 -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 16px;">
+        <div id="community-forecast-box" style="background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 8px; padding: 12px 14px; cursor: pointer;" onclick="window.openLineupBetsModal && window.openLineupBetsModal()">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <strong style="font-size: 13px; color: #80deea;">🗳️ {{ t('match_center.community_forecast_title', 'Mitglieder-Prognose') }}</strong>
+                <span class="muted" style="font-size: 11.5px;" id="community-forecast-meta">
+                    {{ locked_lineup.bet_count }} {{ t('match_center.bets_unit', 'Tipps') }}
+                    {% if locked_lineup.num_teams == 2 and locked_lineup.community_forecast.avg_fairness is not none %}
+                        · {{ t('match_center.fairness_label', 'Fairness:') }} {{ '%.0f' | format(locked_lineup.community_forecast.avg_fairness) }}%
+                    {% endif %}
+                </span>
+            </div>
+            <div id="community-forecast-body">
+                {% if locked_lineup.bet_count == 0 %}
+                    <span class="muted" style="font-size: 12.5px;">{{ t('match_center.no_bets_yet', 'Noch keine Tipps abgegeben.') }}</span>
+                {% elif locked_lineup.num_teams == 2 %}
+                    {% set cf = locked_lineup.community_forecast %}
+                    <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;">
+                        <span style="color: #80deea;">Team A: {{ '%.1f' | format(cf.prob_a) }}%</span>
+                        <span style="color: #ffe082;">{{ t('match_center.draw_short', 'Remis') }}: {{ '%.1f' | format(cf.prob_draw) }}%</span>
+                        <span style="color: #ce93d8;">Team B: {{ '%.1f' | format(cf.prob_b) }}%</span>
+                    </div>
+                    <div style="display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,0.08);">
+                        <div style="width: {{ cf.prob_a }}%; background: #4dd0e1;"></div>
+                        <div style="width: {{ cf.prob_draw }}%; background: #ffca28;"></div>
+                        <div style="width: {{ cf.prob_b }}%; background: #ba68c8;"></div>
+                    </div>
+                {% else %}
+                    <div style="display: flex; flex-direction: column; gap: 4px; font-size: 12.5px;">
+                        {% for tf in locked_lineup.community_forecast.teams %}
+                        <div style="display: flex; justify-content: space-between;">
+                            <strong>{{ loop.index }}. {{ tf.label }}</strong>
+                            <span class="muted">Ø Platz {{ tf.avg_rank }} ({{ tf.first_place_pct }}% auf Platz 1)</span>
+                        </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div style="background: rgba(123, 82, 197, 0.12); border: 1px solid rgba(123, 82, 197, 0.35); border-radius: 8px; padding: 12px 14px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                <strong style="font-size: 13px; color: #d1c4e9;">🤖 {{ t('match_center.glicko_forecast_title', 'Glicko-2 Prognose') }}</strong>
+                <span class="muted" style="font-size: 11.5px;">{{ locked_lineup.rating_type | upper }}</span>
+            </div>
+            {% set gf = locked_lineup.glicko_forecast %}
+            {% if gf and gf.mode == 'two_team' %}
+                <div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;">
+                    <span style="color: #80deea;">Team A: {{ '%.1f' | format(gf.prob_a) }}%</span>
+                    <span style="color: #ce93d8;">Team B: {{ '%.1f' | format(gf.prob_b) }}%</span>
+                </div>
+                <div style="display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,0.08);">
+                    <div style="width: {{ gf.prob_a }}%; background: #4dd0e1;"></div>
+                    <div style="width: {{ gf.prob_b }}%; background: #ba68c8;"></div>
+                </div>
+            {% elif gf and gf.mode == 'tournament' %}
+                <div style="display: flex; flex-direction: column; gap: 4px; font-size: 12.5px;">
+                    {% for tf in gf.teams | sort(attribute='rank') %}
+                    <div style="display: flex; justify-content: space-between;">
+                        <strong>{{ tf.rank }}. {{ tf.label }}</strong>
+                        <span class="muted">{{ '%.1f' | format(tf.prob) }}% · Rating {{ tf.rating }}</span>
+                    </div>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <span class="muted" style="font-size: 12.5px;">—</span>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Betting Input Form (Open until kickoff) -->
+    {% if locked_lineup.is_betting_open %}
+    <form id="lineup-bet-form" style="margin-top: 16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.12);">
+        {% if locked_lineup.num_teams == 2 %}
+            {% set ub = locked_lineup.user_bet %}
+            {% set init_a = ub.prob_a if ub else 50.0 %}
+            {% set init_d = ub.prob_draw if ub else 0.0 %}
+            {% set init_b = ub.prob_b if ub else 50.0 %}
+            {% set non_draw = init_a + init_b %}
+            {% set init_share = ((init_a / non_draw) * 100) | round | int if non_draw > 0 else 50 %}
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <strong style="font-size: 13px;">🎯 {{ t('match_center.your_bet_title', 'Dein Tipp (Summe = 100%)') }}</strong>
+                <span id="bet-live-summary" style="font-size: 12.5px; font-weight: 700; color: #80deea;">
+                    Team A: {{ '%.0f' | format(init_a) }}% · {{ t('match_center.draw_short', 'Remis') }}: {{ '%.0f' | format(init_d) }}% · Team B: {{ '%.0f' | format(init_b) }}%
+                </span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: center;">
+                <div>
+                    <label for="bet-ab-slider" style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
+                        <span>Team A</span>
+                        <span>{{ t('match_center.team_tendency_label', 'Sieg-Tendenz') }}</span>
+                        <span>Team B</span>
+                    </label>
+                    <input type="range" id="bet-ab-slider" min="0" max="100" step="1" value="{{ init_share }}" style="width: 100%; accent-color: #4dd0e1;">
+                </div>
+                <div>
+                    <label for="bet-draw-slider" style="display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px;">
+                        <span>{{ t('match_center.draw_prob_label', 'Unentschieden-Anteil') }}</span>
+                        <span id="bet-draw-val">{{ '%.0f' | format(init_d) }}%</span>
+                    </label>
+                    <input type="range" id="bet-draw-slider" min="0" max="80" step="1" value="{{ init_d | round | int }}" style="width: 100%; accent-color: #ffca28;">
+                </div>
+            </div>
+        {% else %}
+            {% set ub_ranks = locked_lineup.user_bet.tournament_ranks if locked_lineup.user_bet and locked_lineup.user_bet.tournament_ranks else [] %}
+            <div style="margin-bottom: 10px;">
+                <strong style="font-size: 13px;">🏆 {{ t('match_center.tournament_bet_title', 'Dein Turnier-Tipp (Platzierung)') }}</strong>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;">
+                {% for idx in range(locked_lineup.num_teams) %}
+                <div>
+                    <label for="bet-rank-{{ idx }}" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px;">
+                        {{ idx + 1 }}. {{ t('match_center.place_label', 'Platz') }}
+                    </label>
+                    <select id="bet-rank-{{ idx }}" class="bet-tournament-rank-select" data-place="{{ idx }}" style="width: 100%; padding: 6px 8px; border-radius: 6px;">
+                        {% for tinfo in locked_lineup.teams %}
+                            {% set default_sel = ub_ranks[idx] if ub_ranks | length > idx else locked_lineup.teams[idx].label %}
+                            <option value="{{ tinfo.label }}" {% if tinfo.label == default_sel %}selected{% endif %}>{{ tinfo.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endfor %}
+            </div>
+        {% endif %}
+
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 12px;">
+            <span id="bet-feedback-msg" style="font-size: 12.5px;"></span>
+            <button type="submit" class="primary" id="btn-submit-lineup-bet" style="padding: 7px 16px; font-size: 13px; font-weight: 700;">
+                🎲 {{ t('match_center.save_bet_btn', 'Tipp speichern') }}
+            </button>
+        </div>
+    </form>
+    {% endif %}
+
+    {% if has_tier('admin') and locked_lineup.num_teams >= 3 %}
+    <div style="margin-top: 12px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,0.12); display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <span class="muted" style="font-size: 12px;">{{ t('match_center.tournament_prefill_label', 'In Spielformular laden:') }}</span>
+        {% for i in range(locked_lineup.teams | length) %}
+            {% for j in range(i + 1, locked_lineup.teams | length) %}
+                <button
+                    type="button"
+                    class="secondary"
+                    style="padding: 4px 10px; font-size: 11.5px;"
+                    onclick="window.prefillMatchFormFromLockedTeams && window.prefillMatchFormFromLockedTeams({{ i }}, {{ j }});"
+                >
+                    {{ locked_lineup.teams[i].label }} vs {{ locked_lineup.teams[j].label }}
+                </button>
+            {% endfor %}
+        {% endfor %}
+    </div>
+    {% endif %}
+</section>
+
+<!-- All-Bets Detail Modal -->
+<div class="modal-bg" id="lineup-bets-modal" style="display: none;">
+    <div class="modal" role="dialog" aria-modal="true" style="max-width: 560px; width: 92vw;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h3 style="margin: 0;">👥 {{ t('match_center.all_bets_modal_title', 'Abgegebene Tipps') }} — {{ locked_lineup.title }}</h3>
+            <button type="button" class="secondary" onclick="window.closeLineupBetsModal && window.closeLineupBetsModal()" style="padding: 4px 10px;">&times;</button>
+        </div>
+        <div id="lineup-bets-modal-body" style="max-height: 60vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+    </div>
+</div>
+
+<script>
+(function() {
+    var lineupData = {{ locked_lineup | tojson }};
+    var numTeams = {{ locked_lineup.num_teams }};
+    var abSlider = document.getElementById('bet-ab-slider');
+    var drawSlider = document.getElementById('bet-draw-slider');
+    var drawVal = document.getElementById('bet-draw-val');
+    var liveSummary = document.getElementById('bet-live-summary');
+    var betForm = document.getElementById('lineup-bet-form');
+    var feedbackEl = document.getElementById('bet-feedback-msg');
+    var modal = document.getElementById('lineup-bets-modal');
+    var modalBody = document.getElementById('lineup-bets-modal-body');
+
+    function computeTwoTeamProbs() {
+        var shareA = abSlider ? parseFloat(abSlider.value) : 50;
+        var pDraw = drawSlider ? parseFloat(drawSlider.value) : 0;
+        var rem = Math.max(0, 100 - pDraw);
+        // Note: slider left = Team A (shareA=0 => 100% A if we invert, or shareA=100 => 100% B).
+        // Let left (0) be 100% Team A and right (100) be 100% Team B for natural tug-of-war feel!
+        var pB = Math.round((rem * (shareA / 100)) * 10) / 10;
+        var pA = Math.round((100 - pDraw - pB) * 10) / 10;
+        return { prob_a: pA, prob_draw: pDraw, prob_b: pB };
+    }
+
+    // Initialize slider position so left=Team A, right=Team B
+    if (abSlider && lineupData.user_bet && numTeams === 2) {
+        var ua = Number(lineupData.user_bet.prob_a || 0);
+        var ub = Number(lineupData.user_bet.prob_b || 0);
+        var remInit = ua + ub;
+        abSlider.value = remInit > 0 ? String(Math.round((ub / remInit) * 100)) : '50';
+    }
+
+    function updateLiveReadout() {
+        if (numTeams !== 2 || !liveSummary) return;
+        var probs = computeTwoTeamProbs();
+        if (drawVal) drawVal.textContent = Math.round(probs.prob_draw) + '%';
+        liveSummary.textContent =
+            'Team A: ' + probs.prob_a.toFixed(0) + '% · Remis: ' + probs.prob_draw.toFixed(0) + '% · Team B: ' + probs.prob_b.toFixed(0) + '%';
+    }
+
+    if (abSlider) abSlider.addEventListener('input', updateLiveReadout);
+    if (drawSlider) drawSlider.addEventListener('input', updateLiveReadout);
+    updateLiveReadout();
+
+    function renderCommunitySummary(summary) {
+        lineupData = summary;
+        var countEl = document.getElementById('locked-bet-count');
+        if (countEl) countEl.textContent = String(summary.bet_count || 0);
+        var metaEl = document.getElementById('community-forecast-meta');
+        if (metaEl) {
+            var metaTxt = (summary.bet_count || 0) + ' Tipps';
+            if (summary.num_teams === 2 && summary.community_forecast && summary.community_forecast.avg_fairness !== null && summary.community_forecast.avg_fairness !== undefined) {
+                metaTxt += ' · Fairness: ' + Math.round(summary.community_forecast.avg_fairness) + '%';
+            }
+            metaEl.textContent = metaTxt;
+        }
+        var bodyEl = document.getElementById('community-forecast-body');
+        if (!bodyEl) return;
+        if (!summary.bet_count) {
+            bodyEl.innerHTML = '<span class="muted" style="font-size: 12.5px;">Noch keine Tipps abgegeben.</span>';
+            return;
+        }
+        if (summary.num_teams === 2) {
+            var cf = summary.community_forecast;
+            bodyEl.innerHTML =
+                '<div style="display: flex; justify-content: space-between; font-size: 12.5px; font-weight: 700; margin-bottom: 6px;">' +
+                    '<span style="color: #80deea;">Team A: ' + Number(cf.prob_a).toFixed(1) + '%</span>' +
+                    '<span style="color: #ffe082;">Remis: ' + Number(cf.prob_draw).toFixed(1) + '%</span>' +
+                    '<span style="color: #ce93d8;">Team B: ' + Number(cf.prob_b).toFixed(1) + '%</span>' +
+                '</div>' +
+                '<div style="display: flex; height: 8px; border-radius: 999px; overflow: hidden; background: rgba(255,255,255,0.08);">' +
+                    '<div style="width: ' + cf.prob_a + '%; background: #4dd0e1;"></div>' +
+                    '<div style="width: ' + cf.prob_draw + '%; background: #ffca28;"></div>' +
+                    '<div style="width: ' + cf.prob_b + '%; background: #ba68c8;"></div>' +
+                '</div>';
+        } else {
+            var rowsHtml = (summary.community_forecast.teams || []).map(function(tf, idx) {
+                return '<div style="display: flex; justify-content: space-between;">' +
+                    '<strong>' + (idx + 1) + '. ' + tf.label + '</strong>' +
+                    '<span class="muted">Ø Platz ' + tf.avg_rank + ' (' + tf.first_place_pct + '% auf Platz 1)</span>' +
+                    '</div>';
+            }).join('');
+            bodyEl.innerHTML = '<div style="display: flex; flex-direction: column; gap: 4px; font-size: 12.5px;">' + rowsHtml + '</div>';
+        }
+    }
+
+    function escapeText(str) {
+        var d = document.createElement('div');
+        d.textContent = str || '';
+        return d.innerHTML;
+    }
+
+    window.openLineupBetsModal = function() {
+        if (!modal || !modalBody) return;
+        var bets = lineupData.bets || [];
+        if (bets.length === 0) {
+            modalBody.innerHTML = '<div class="muted" style="padding: 12px 0;">Noch keine Tipps abgegeben.</div>';
+        } else {
+            modalBody.innerHTML = bets.map(function(b) {
+                var detail = '';
+                if (lineupData.num_teams === 2) {
+                    detail = '<span style="color: #80deea;">A: ' + Number(b.prob_a).toFixed(0) + '%</span> · ' +
+                             '<span style="color: #ffe082;">U: ' + Number(b.prob_draw).toFixed(0) + '%</span> · ' +
+                             '<span style="color: #ce93d8;">B: ' + Number(b.prob_b).toFixed(0) + '%</span>';
+                } else {
+                    detail = escapeText((b.tournament_ranks || []).map(function(lbl, i) { return (i + 1) + '. ' + lbl; }).join(' · '));
+                }
+                return '<div style="display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; font-size: 12.5px;">' +
+                    '<strong>' + escapeText(b.display_name) + '</strong>' +
+                    '<span>' + detail + '</span>' +
+                '</div>';
+            }).join('');
+        }
+        modal.style.display = 'flex';
+    };
+
+    window.closeLineupBetsModal = function() {
+        if (modal) modal.style.display = 'none';
+    };
+
+    if (modal) {
+        modal.addEventListener('click', function(e) {
+            if (e.target === modal) window.closeLineupBetsModal();
+        });
+    }
+
+    window.prefillMatchFormFromLockedTeams = function(idxA, idxB) {
+        var teams = lineupData.teams || [];
+        if (!teams[idxA] || !teams[idxB]) return;
+        var playersMap = window.matchCenterPlayers || {};
+        if (typeof window.populateMatchFormTeams === 'function') {
+            window.populateMatchFormTeams(teams[idxA].players, teams[idxB].players, playersMap);
+        } else {
+            ['a', 'b'].forEach(function(side, sIdx) {
+                var pids = sIdx === 0 ? teams[idxA].players : teams[idxB].players;
+                var listEl = document.getElementById('team-' + side + '-list');
+                if (listEl) {
+                    listEl.innerHTML = '';
+                    pids.forEach(function(pid) {
+                        var input = document.createElement('input');
+                        input.type = 'hidden';
+                        input.name = 'team_' + side;
+                        input.value = String(pid);
+                        listEl.appendChild(input);
+                    });
+                }
+            });
+        }
+        var formCard = document.getElementById('match-entry-card') || document.querySelector('form[data-match-form]');
+        if (formCard) formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    if (betForm) {
+        betForm.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            var payload = {};
+            if (numTeams === 2) {
+                payload = computeTwoTeamProbs();
+            } else {
+                var selects = Array.from(document.querySelectorAll('.bet-tournament-rank-select'));
+                selects.sort(function(a, b) { return parseInt(a.getAttribute('data-place'), 10) - parseInt(b.getAttribute('data-place'), 10); });
+                var ranks = selects.map(function(s) { return s.value; });
+                if (new Set(ranks).size !== ranks.length) {
+                    if (feedbackEl) {
+                        feedbackEl.style.color = '#ff9999';
+                        feedbackEl.textContent = 'Jedes Team darf nur einmal platziert werden.';
+                    }
+                    return;
+                }
+                payload = { tournament_ranks: ranks };
+            }
+
+            if (feedbackEl) {
+                feedbackEl.style.color = '#80deea';
+                feedbackEl.textContent = 'Wird gespeichert...';
+            }
+
+            try {
+                var resp = await fetch('/api/match-center/lineups/' + lineupData.id + '/bet', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify(payload)
+                });
+                var res = await resp.json();
+                if (resp.ok && res.success) {
+                    renderCommunitySummary(res.summary);
+                    if (feedbackEl) {
+                        feedbackEl.style.color = '#88ff88';
+                        feedbackEl.textContent = '✓ Tipp gespeichert!';
+                    }
+                } else {
+                    if (feedbackEl) {
+                        feedbackEl.style.color = '#ff9999';
+                        feedbackEl.textContent = res.error || 'Fehler beim Speichern.';
+                    }
+                }
+            } catch (err) {
+                if (feedbackEl) {
+                    feedbackEl.style.color = '#ff9999';
+                    feedbackEl.textContent = 'Netzwerkfehler beim Speichern.';
+                }
+            }
+        });
+    }
+})();
+</script>
+{% endif %}
