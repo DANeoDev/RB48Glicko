@@ -645,6 +645,8 @@ TRANSLATIONS_EN = {
     "match_center.draw_prob_label": "Draw share",
     "match_center.tournament_bet_title": "Your Tournament Bet (Ranking)",
     "match_center.tournament_prob_title": "Your Tournament Bet (Win Probabilities, Total = 100%)",
+    "match_center.detailed_input_toggle": "Detailed input (%)",
+    "match_center.pin_team_title": "Pin this team's percentage so only the remaining teams adjust",
     "match_center.place_label": "Place",
     "match_center.save_bet_btn": "Save bet",
     "match_center.tournament_prefill_label": "Load into Match Entry:",

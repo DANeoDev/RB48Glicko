@@ -251,6 +251,20 @@ def link_lineup_to_matches(acc_conn, match_date: str, pitch: str, match_ids: lis
     return int(row["id"])
 
 
+def _default_tournament_probs(ranked_labels: list[str]) -> dict[str, float]:
+    """Return realistic default win probabilities for a ranked tournament prediction."""
+    n = len(ranked_labels)
+    if n == 3:
+        weights = [55.0, 33.0, 12.0]
+    else:
+        raw = [(n - i) ** 1.3 for i in range(n)]
+        total = sum(raw) or 1.0
+        weights = [round(w * 100.0 / total, 1) for w in raw]
+        diff = round(100.0 - sum(weights), 1)
+        weights[-1] = round(weights[-1] + diff, 1)
+    return {lbl: weights[idx] for idx, lbl in enumerate(ranked_labels)}
+
+
 def cast_match_bet(
     acc_conn,
     lineup_id: int,
@@ -326,6 +340,9 @@ def cast_match_bet(
             if len(cleaned) != len(team_labels) or set(cleaned) != set(team_labels):
                 raise ValueError("Bitte weise jedem Team genau einen Platz (1., 2., 3., ...) zu.")
             ranks_json = json.dumps(cleaned)
+            default_probs = _default_tournament_probs(cleaned)
+            probs_json = json.dumps(default_probs)
+            perceived_fairness = round(max(0.0, 100.0 - (max(default_probs.values()) - min(default_probs.values()))), 1)
 
     now_iso = get_cologne_timestamp_str()
     acc_conn.execute(

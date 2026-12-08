@@ -348,6 +348,7 @@ class MatchBettingTests(unittest.TestCase):
             self.assertEqual(summary["community_forecast"]["mode"], "tournament")
             self.assertEqual(summary["community_forecast"]["teams"][0]["label"], "Team B")
             self.assertEqual(summary["community_forecast"]["teams"][0]["first_place_pct"], 100.0)
+            self.assertEqual(summary["user_bet"]["tournament_probs"], {"Team B": 55.0, "Team A": 33.0, "Team C": 12.0})
 
             # Probability-based tournament bet derives implicit 1./2./3. ranking
             res_tourn = cast_match_bet(
@@ -361,6 +362,16 @@ class MatchBettingTests(unittest.TestCase):
             self.assertEqual(summary2["user_bet"]["tournament_probs"]["Team B"], 55.0)
             self.assertEqual(summary2["community_forecast"]["teams"][0]["label"], "Team B")
             self.assertEqual(summary2["community_forecast"]["teams"][0]["avg_prob"], 55.0)
+
+            with self.app.test_client() as client:
+                with client.session_transaction() as sess:
+                    sess["user_id"] = self.user1_id
+                t_page = client.get("/match-center")
+                self.assertEqual(t_page.status_code, 200)
+                t_html = t_page.get_data(as_text=True)
+                self.assertIn("bet-tournament-simple", t_html)
+                self.assertIn("bet-tournament-detailed-toggle", t_html)
+                self.assertIn("bet-tprob-pin-btn", t_html)
         finally:
             acc_conn.close()
 
