@@ -239,6 +239,56 @@ class MatchBettingTests(unittest.TestCase):
             acc_conn.close()
             main_conn.close()
 
+    def test_non_glicko_user_cannot_see_ratings_and_admin_gets_drag_and_png_copy(self):
+        future_date = (datetime.now(COLOGNE_TZ) + timedelta(days=2)).strftime("%Y-%m-%d")
+        teams_payload = [
+            {"label": "Team A", "players": [1, 2], "rating": 1520.0, "rd": 80.0},
+            {"label": "Team B", "players": [3, 4], "rating": 1480.0, "rd": 80.0},
+        ]
+
+        with self.app.test_client() as client:
+            # 1. Admin locks lineup and generates teams -> sees Glicko ratings, drag & drop, and PNG copy
+            with client.session_transaction() as sess:
+                sess["user_id"] = self.admin_id
+            client.post("/match-center", data={
+                "action": "lock_lineup",
+                "teams_json": json.dumps(teams_payload),
+                "lock_match_date": future_date,
+                "lock_kickoff_time": "20:00",
+                "pitch": "box",
+                "rating_type": "total",
+            })
+            admin_gen = client.post("/match-center", data={
+                "action": "generate",
+                "mode": "total",
+                "pitch": "box",
+                "players": ["1", "2", "3", "4"],
+            })
+            self.assertEqual(admin_gen.status_code, 200)
+            admin_html = admin_gen.get_data(as_text=True)
+            self.assertIn("suggested-rating-diff-val", admin_html)
+            self.assertIn('draggable="true"', admin_html)
+            self.assertIn("copy-suggested-teams-img-btn", admin_html)
+            self.assertIn("copy-locked-teams-img-btn", admin_html)
+
+            # 2. Regular user (without glicko_user) sees zero rating/RD numbers in generated or locked teams
+            with client.session_transaction() as sess:
+                sess["user_id"] = self.user1_id
+            user_gen = client.post("/match-center", data={
+                "action": "generate",
+                "mode": "total",
+                "pitch": "box",
+                "players": ["1", "2", "3", "4"],
+            })
+            self.assertEqual(user_gen.status_code, 200)
+            user_html = user_gen.get_data(as_text=True)
+            self.assertNotIn("suggested-rating-diff-val", user_html)
+            self.assertNotIn("suggested-team-rating-meta", user_html)
+            self.assertNotIn("1520.0", user_html)
+            self.assertNotIn("1480.0", user_html)
+            self.assertIn("copy-suggested-teams-img-btn", user_html)
+            self.assertIn("copy-locked-teams-img-btn", user_html)
+
     def test_betting_closes_at_kickoff_and_tournament_ranking(self):
         acc_conn = get_accounts_connection()
         try:

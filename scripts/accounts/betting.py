@@ -440,6 +440,23 @@ def build_lineup_betting_summary(acc_conn, lineup: dict, current_user_id: int | 
     }
 
 
+def strip_glicko_from_lineup_summary(summary: dict | None) -> dict | None:
+    """Remove all Glicko rating/RD/forecast fields for users without Glicko permission."""
+    if not summary:
+        return summary
+    cleaned = dict(summary)
+    cleaned.pop("glicko_forecast", None)
+    cleaned_teams = []
+    for t in summary.get("teams", []):
+        t_copy = dict(t)
+        t_copy.pop("rating", None)
+        t_copy.pop("rd", None)
+        t_copy.pop("rating_std", None)
+        cleaned_teams.append(t_copy)
+    cleaned["teams"] = cleaned_teams
+    return cleaned
+
+
 def get_lineups_by_match_ids(acc_conn, match_ids: list[str], current_user_id: int | None = None) -> dict[str, dict]:
     """Map each match_id to its linked lineup betting summary (if any)."""
     if not match_ids:

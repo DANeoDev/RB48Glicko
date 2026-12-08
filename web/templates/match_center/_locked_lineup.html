@@ -25,6 +25,17 @@
             <button
                 type="button"
                 class="secondary"
+                id="copy-locked-teams-img-btn"
+                onclick="window.copyLockedTeamsAsImage && window.copyLockedTeamsAsImage()"
+                style="padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;"
+                title="{{ t('match_center.copy_teams_img_title', 'Teams als PNG-Bild ohne Ratings/Positionen für WhatsApp kopieren') }}"
+            >
+                📸 {{ t('match_center.copy_teams_img_btn', 'Teams als Bild') }}
+            </button>
+            <span id="copy-locked-teams-feedback" style="display: none; font-size: 12px; font-weight: 700;"></span>
+            <button
+                type="button"
+                class="secondary"
                 id="btn-open-lineup-bets-modal"
                 onclick="window.openLineupBetsModal && window.openLineupBetsModal()"
                 style="padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer;"
@@ -326,6 +337,20 @@
 
     window.closeLineupBetsModal = function() {
         if (modal) modal.style.display = 'none';
+    };
+
+    window.copyLockedTeamsAsImage = function() {
+        var playersMap = window.matchCenterPlayers || {};
+        var teamsPayload = (lineupData.teams || []).map(function(t) {
+            return {
+                label: t.label,
+                players: (t.players || []).map(function(pid) {
+                    var p = playersMap[pid] || playersMap[String(pid)];
+                    return (p && p.aliases && p.aliases[0]) ? p.aliases[0] : ('Player ' + pid);
+                })
+            };
+        });
+        window.copyRB48TeamsImage && window.copyRB48TeamsImage(teamsPayload, document.getElementById('copy-locked-teams-feedback'));
     };
 
     if (modal) {

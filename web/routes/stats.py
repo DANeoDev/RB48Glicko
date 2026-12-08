@@ -12,7 +12,11 @@ import math
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 from scripts.utils.timezone import COLOGNE_TZ, get_cologne_now
-from scripts.accounts.betting import get_lineups_by_match_ids, get_nostradamus_leaderboard
+from scripts.accounts.betting import (
+    get_lineups_by_match_ids,
+    get_nostradamus_leaderboard,
+    strip_glicko_from_lineup_summary,
+)
 from scripts.accounts.database import (
     get_accounts_connection,
     get_opted_out_player_ids,
@@ -439,6 +443,11 @@ def match_history():
             all_needed_mids,
             current_user_id=curr_user["id"] if curr_user and curr_user.get("id") else None,
         )
+        if not has_tier(Tier.GLICKO_USER):
+            match_betting_map = {
+                mid: strip_glicko_from_lineup_summary(info)
+                for mid, info in match_betting_map.items()
+            }
     finally:
         acc_conn.close()
 

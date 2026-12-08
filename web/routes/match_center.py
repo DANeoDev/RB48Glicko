@@ -11,6 +11,7 @@ from scripts.accounts.betting import (
     get_active_locked_lineup,
     link_lineup_to_matches,
     lock_match_lineup,
+    strip_glicko_from_lineup_summary,
     unlock_match_lineup,
 )
 from scripts.database.database import get_connection
@@ -793,6 +794,7 @@ def match_center():
         next_id = next_match_id(connection, match_date)
 
         curr_user = get_current_user()
+        can_see_glicko = has_tier(Tier.GLICKO_USER)
         locked_lineup = None
         acc_conn = get_accounts_connection()
         try:
@@ -803,8 +805,18 @@ def match_center():
                     raw_locked,
                     current_user_id=curr_user["id"] if curr_user else None,
                 )
+                if not can_see_glicko:
+                    locked_lineup = strip_glicko_from_lineup_summary(locked_lineup)
         finally:
             acc_conn.close()
+
+        result_ratings_map = {}
+        if can_see_glicko and result and result.get("teams"):
+            all_res_pids = [int(p) for t in result["teams"] for p in t.get("players", [])]
+            r_objs = _rating_objects(ratings, all_res_pids, rating_type)
+            for pid, r_dict in r_objs.items():
+                ro = r_dict[rating_type]
+                result_ratings_map[str(pid)] = {"rating": float(ro.rating), "rd": float(ro.rd)}
 
         if locked_lineup and not team_a and not team_b and action not in ("save", "create_player"):
             if locked_lineup["num_teams"] == 2 and len(locked_lineup["teams"]) >= 2:
@@ -823,6 +835,7 @@ def match_center():
             ratings=ratings,
             selected_ids=selected_ids,
             result=result,
+            result_ratings_map=result_ratings_map,
             locked_lineup=locked_lineup,
             mode=mode,
             pitch=pitch,
@@ -877,6 +890,8 @@ def api_cast_lineup_bet(lineup_id: int):
         from scripts.accounts.betting import get_lineup_by_id
         lineup = get_lineup_by_id(acc_conn, lineup_id)
         summary = build_lineup_betting_summary(acc_conn, lineup, current_user_id=user["id"])
+        if not has_tier(Tier.GLICKO_USER):
+            summary = strip_glicko_from_lineup_summary(summary)
         return jsonify({"success": True, "summary": summary})
     except ValueError as exc:
         return jsonify({"success": False, "error": str(exc)}), 400

@@ -1414,4 +1414,133 @@
     initFutureDateModal();
     initApplyCurrentPlanner();
 
+    window.copyRB48TeamsImage = function(teamsData, feedbackEl) {
+        if (!Array.isArray(teamsData) || teamsData.length === 0) return;
+
+        function setFeedback(msg, color) {
+            if (!feedbackEl) return;
+            feedbackEl.textContent = msg;
+            feedbackEl.style.color = color || '#88ff88';
+            feedbackEl.style.display = 'inline';
+            clearTimeout(feedbackEl._hideTimer);
+            feedbackEl._hideTimer = setTimeout(() => {
+                feedbackEl.style.display = 'none';
+            }, 3500);
+        }
+
+        const scale = 2;
+        const cols = teamsData.length <= 2 ? teamsData.length : Math.min(teamsData.length, 3);
+        const rows = Math.ceil(teamsData.length / cols);
+        const colW = 240;
+        const padX = 24;
+        const padY = 22;
+        const gapX = 20;
+        const gapY = 20;
+        const headerH = 42;
+        const lineH = 26;
+        const teamHeaderH = 34;
+
+        // Compute row heights based on max players per row
+        const rowHeights = [];
+        for (let r = 0; r < rows; r++) {
+            let maxP = 1;
+            for (let c = 0; c < cols; c++) {
+                const t = teamsData[r * cols + c];
+                if (t && Array.isArray(t.players)) {
+                    maxP = Math.max(maxP, t.players.length);
+                }
+            }
+            rowHeights.push(teamHeaderH + maxP * lineH + 18);
+        }
+
+        const width = padX * 2 + cols * colW + (cols - 1) * gapX;
+        const height = padY * 2 + headerH + rowHeights.reduce((a, b) => a + b, 0) + (rows - 1) * gapY;
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width * scale;
+        canvas.height = height * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.scale(scale, scale);
+
+        // Background
+        ctx.fillStyle = '#140b28';
+        ctx.fillRect(0, 0, width, height);
+
+        // Outer border
+        ctx.strokeStyle = '#7B52C5';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(1, 1, width - 2, height - 2);
+
+        // Title
+        ctx.fillStyle = '#80deea';
+        ctx.font = 'bold 17px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+        ctx.fillText('⚽ RB48 Teams', padX, padY + 18);
+
+        let currY = padY + headerH;
+        for (let r = 0; r < rows; r++) {
+            const boxH = rowHeights[r];
+            for (let c = 0; c < cols; c++) {
+                const tIdx = r * cols + c;
+                const team = teamsData[tIdx];
+                if (!team) continue;
+
+                const x = padX + c * (colW + gapX);
+                const y = currY;
+
+                // Team card background
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+                ctx.fillRect(x, y, colW, boxH);
+                ctx.strokeStyle = 'rgba(128, 222, 234, 0.35)';
+                ctx.lineWidth = 1;
+                ctx.strokeRect(x, y, colW, boxH);
+
+                // Team label
+                ctx.fillStyle = '#ffffff';
+                ctx.font = 'bold 15px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+                ctx.fillText(String(team.label || ('Team ' + (tIdx + 1))), x + 14, y + 23);
+
+                // Divider line
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+                ctx.beginPath();
+                ctx.moveTo(x + 12, y + 32);
+                ctx.lineTo(x + colW - 12, y + 32);
+                ctx.stroke();
+
+                // Player names ONLY (no positions, no ratings)
+                ctx.fillStyle = '#e8e4f3';
+                ctx.font = '14px system-ui, -apple-system, Segoe UI, Roboto, sans-serif';
+                (team.players || []).forEach((name, pIdx) => {
+                    ctx.fillText(String(name), x + 14, y + 54 + pIdx * lineH, colW - 28);
+                });
+            }
+            currY += boxH + gapY;
+        }
+
+        canvas.toBlob(async (blob) => {
+            if (!blob) {
+                setFeedback('Fehler beim Erzeugen des Bildes.', '#ff9999');
+                return;
+            }
+            try {
+                if (navigator.clipboard && window.ClipboardItem) {
+                    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+                    setFeedback('✓ Bild in Zwischenablage kopiert!', '#88ff88');
+                    return;
+                }
+            } catch (err) {
+                console.warn('Clipboard image write failed, falling back to download:', err);
+            }
+            // Fallback download
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'rb48-teams.png';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+            setFeedback('✓ PNG heruntergeladen!', '#80deea');
+        }, 'image/png');
+    };
+
 })();

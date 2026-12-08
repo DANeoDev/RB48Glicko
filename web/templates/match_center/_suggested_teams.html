@@ -12,52 +12,80 @@
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 10px;">
                 <h2 style="margin: 0;">{{ t('match_center.suggested_title', 'Suggested teams') }}</h2>
+                {% if has_tier('glicko_user') %}
                 <span style="font-size: 11px; background: rgba(123, 82, 197, 0.25); color: #c9c2d8; border: 1px solid rgba(123, 82, 197, 0.4); padding: 2px 8px; border-radius: 12px; font-weight: 700;">Glicko-2 Engine</span>
+                {% endif %}
             </div>
-            <form method="post" style="margin: 0;" data-scroll-target="#suggested-teams">
-                <input type="hidden" name="action" value="reroll">
-                <input type="hidden" name="mode" value="{{ mode }}">
-                <input type="hidden" name="pitch" value="{{ pitch }}">
-                <input type="hidden" name="num_teams" value="{{ num_teams or 2 }}">
-                <input type="hidden" name="rotate_pairs" value="{{ '1' if rotate_pairs else '0' }}">
-                <input type="hidden" name="include_gk" value="{{ '1' if include_gk else '0' }}">
-                <input type="hidden" name="date" value="{{ match_date }}">
-                <input type="hidden" name="engine" value="{{ active_engine }}">
-                {% for pid in selected_ids %}
-                    <input type="hidden" name="players" value="{{ pid }}">
-                {% endfor %}
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                <span id="copy-suggested-teams-feedback" style="display: none; font-size: 12px; font-weight: 700;"></span>
                 <button
-                    type="submit"
+                    type="button"
                     class="secondary"
-                    id="reroll-teams-btn"
-                    data-scroll-target="#suggested-teams"
-                    title="{{ t('match_center.reroll_title', 'Generate alternative fair teams') }}"
-                    style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 15px; font-size: 13.5px; font-weight: 600;"
+                    id="copy-suggested-teams-img-btn"
+                    onclick="window.copySuggestedTeamsAsImage && window.copySuggestedTeamsAsImage()"
+                    title="{{ t('match_center.copy_teams_img_title', 'Teams als PNG-Bild ohne Ratings/Positionen für WhatsApp kopieren') }}"
+                    style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; font-size: 13px; font-weight: 600;"
                 >
-                    <span style="font-size: 15px;">🎲</span>
-                    <span>{{ t('match_center.reroll_btn', 'Reroll') }}</span>
+                    <span>📸</span>
+                    <span>{{ t('match_center.copy_teams_img_btn', 'Teams als Bild') }}</span>
                 </button>
-            </form>
+                <form method="post" style="margin: 0;" data-scroll-target="#suggested-teams">
+                    <input type="hidden" name="action" value="reroll">
+                    <input type="hidden" name="mode" value="{{ mode }}">
+                    <input type="hidden" name="pitch" value="{{ pitch }}">
+                    <input type="hidden" name="num_teams" value="{{ num_teams or 2 }}">
+                    <input type="hidden" name="rotate_pairs" value="{{ '1' if rotate_pairs else '0' }}">
+                    <input type="hidden" name="include_gk" value="{{ '1' if include_gk else '0' }}">
+                    <input type="hidden" name="date" value="{{ match_date }}">
+                    <input type="hidden" name="engine" value="{{ active_engine }}">
+                    {% for pid in selected_ids %}
+                        <input type="hidden" name="players" value="{{ pid }}">
+                    {% endfor %}
+                    <button
+                        type="submit"
+                        class="secondary"
+                        id="reroll-teams-btn"
+                        data-scroll-target="#suggested-teams"
+                        title="{{ t('match_center.reroll_title', 'Generate alternative fair teams') }}"
+                        style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 15px; font-size: 13.5px; font-weight: 600;"
+                    >
+                        <span style="font-size: 15px;">🎲</span>
+                        <span>{{ t('match_center.reroll_btn', 'Reroll') }}</span>
+                    </button>
+                </form>
+            </div>
         </div>
+        {% if has_tier('admin') %}
+        <p class="muted" style="font-size: 12px; margin-top: -8px; margin-bottom: 12px;">
+            ✋ {{ t('match_center.drag_swap_hint', 'Tipp: Ziehe Spieler per Drag & Drop zwischen den Teams oder tippe nacheinander zwei Spieler an, um sie manuell zu tauschen.') }}
+        </p>
+        {% endif %}
 
 
-        <div class="teams" {% if result.num_teams and result.num_teams > 2 %}style="grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));"{% endif %}>
+        <div class="teams" id="suggested-teams-grid" {% if result.num_teams and result.num_teams > 2 %}style="grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));"{% endif %}>
 
             {% for team_info in result.teams %}
-            <div class="team">
+            {% set outer_idx = loop.index0 %}
+            <div class="team suggested-team-box" data-team-idx="{{ outer_idx }}" data-team-label="{{ team_info.label }}">
 
                 <h3>{{ team_info.label }}</h3>
 
-                <ul>
+                <ul class="suggested-team-list" style="min-height: 36px;">
 
                     {% for pid in team_info.players %}
 
-                        <li>
-
-                            {{ players[pid].aliases[0]
+                        <li
+                            class="suggested-player-item"
+                            data-pid="{{ pid }}"
+                            data-player-name="{{ players[pid].aliases[0] if players[pid].aliases else 'Player ' ~ pid }}"
+                            data-pos="{{ team_info.considered_positions[pid] }}"
+                            {% if has_tier('admin') %}draggable="true" style="cursor: grab; border-radius: 5px; padding: 2px 6px; transition: background 0.15s ease, outline 0.15s ease;"{% endif %}
+                        >
+                            {% if has_tier('admin') %}<span class="muted" style="font-size: 11px; margin-right: 4px; opacity: 0.65;">⠿</span>{% endif %}
+                            <span class="suggested-player-name">{{ players[pid].aliases[0]
                                 if players[pid].aliases
                                 else 'Player ' ~ pid
-                            }}
+                            }}</span>
                             {% if players[pid].get('is_provisional') and has_tier('webmaster') %}
                                 <span class="provisional-badge" style="font-size: 11px; margin-left: 2px; cursor: help; opacity: 0.85; color: #ffca28;" title="{{ t('match_center.provisional_tooltip', progress=players[pid].get('calibration_progress', 0), threshold=players[pid].get('calibration_threshold', 15)) }}">⏳</span>
                             {% endif %}
@@ -76,17 +104,19 @@
                 </ul>
 
 
-                <div class="muted">
+                {% if has_tier('glicko_user') %}
+                <div class="muted suggested-team-rating-meta" data-team-idx="{{ outer_idx }}">
 
                     <strong>{{ t('player.current_rating', 'Rating') }}:</strong>
-                    {{ '%.1f' | format(team_info.rating.rating) }}
+                    <span class="team-rating-val">{{ '%.1f' | format(team_info.rating.rating) }}</span>
 
                     ·
 
                     <strong>{{ t('stats.rd', 'RD') }}:</strong>
-                    {{ '%.1f' | format(team_info.rating.rd) }}
+                    <span class="team-rd-val">{{ '%.1f' | format(team_info.rating.rd) }}</span>
 
                 </div>
+                {% endif %}
 
             </div>
             {% endfor %}
@@ -96,10 +126,12 @@
 
         <div class="result-summary">
 
+            {% if has_tier('glicko_user') %}
             <strong>{{ t('match_center.rating_diff', 'Rating difference:') }}</strong>
-            {{ '%.1f' | format(result.rating_difference) }}
+            <span id="suggested-rating-diff-val">{{ '%.1f' | format(result.rating_difference) }}</span>
 
             <br>
+            {% endif %}
 
             <strong>{{ t('match_center.pos_balance', 'Positional balance evaluation:') }}</strong>
 
@@ -111,14 +143,15 @@
                 {{ '%.1f' | format(result.position_penalty) }}
             </span>
 
-            {% if result.rating_std_difference is defined %}
+            {% if has_tier('glicko_user') and result.rating_std_difference is defined %}
             <br>
             <strong>{{ t('match_center.std_rd_balance', 'Skill-Streuung (Δσ) / RD-Diff:') }}</strong>
-            {{ '%.1f' | format(result.rating_std_difference) }} / {{ '%.1f' | format(result.rd_difference) }}
-            {% if result.rotate_pairs %}
-                · <strong>{{ t('match_center.pair_familiarity_label', 'Paar-Vertrautheit:') }}</strong>
-                {{ '%.0f' | format(result.pair_familiarity * 100) }}%
+            <span id="suggested-std-rd-val">{{ '%.1f' | format(result.rating_std_difference) }} / {{ '%.1f' | format(result.rd_difference) }}</span>
             {% endif %}
+            {% if result.rotate_pairs %}
+                <br>
+                <strong>{{ t('match_center.pair_familiarity_label', 'Paar-Vertrautheit:') }}</strong>
+                {{ '%.0f' | format(result.pair_familiarity * 100) }}%
             {% endif %}
 
         </div>
@@ -144,7 +177,7 @@
             {% if result.teams_json %}
             <form method="post" style="margin: 0; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap;" data-scroll-target="#locked-lineup-card">
                 <input type="hidden" name="action" value="lock_lineup">
-                <input type="hidden" name="teams_json" value="{{ result.teams_json }}">
+                <input type="hidden" name="teams_json" id="lock-lineup-teams-json" value="{{ result.teams_json }}">
                 <input type="hidden" name="pitch" value="{{ result.pitch or pitch }}">
                 <input type="hidden" name="rating_type" value="{{ 'total' if mode == 'total' else (result.pitch or pitch) }}">
                 <input type="hidden" name="planner_event_id" value="{{ current_planner_event.id if current_planner_event else '' }}">
@@ -160,5 +193,185 @@
         {% endif %}
 
     </section>
+
+    <script>
+    (function() {
+        var grid = document.getElementById('suggested-teams-grid');
+        if (!grid) return;
+
+        window.copySuggestedTeamsAsImage = function() {
+            var boxes = Array.from(grid.querySelectorAll('.suggested-team-box'));
+            var teamsData = boxes.map(function(box) {
+                var label = box.getAttribute('data-team-label') || 'Team';
+                var names = Array.from(box.querySelectorAll('.suggested-player-item')).map(function(li) {
+                    return li.getAttribute('data-player-name') || '';
+                }).filter(Boolean);
+                return { label: label, players: names };
+            });
+            window.copyRB48TeamsImage && window.copyRB48TeamsImage(teamsData, document.getElementById('copy-suggested-teams-feedback'));
+        };
+
+        {% if has_tier('admin') %}
+        var ratingsMap = {{ (result_ratings_map if has_tier('glicko_user') else {}) | tojson }};
+        var canSeeGlicko = {{ 'true' if has_tier('glicko_user') else 'false' }};
+        var draggedItem = null;
+        var selectedItem = null;
+
+        function clearSelection() {
+            if (selectedItem) {
+                selectedItem.style.outline = '';
+                selectedItem.style.background = '';
+                selectedItem = null;
+            }
+        }
+
+        function syncSuggestedTeamsState() {
+            var boxes = Array.from(grid.querySelectorAll('.suggested-team-box'));
+            var teamsPayload = [];
+            var teamRatings = [];
+            var teamRds = [];
+            var teamStds = [];
+
+            boxes.forEach(function(box, idx) {
+                var label = box.getAttribute('data-team-label') || ('Team ' + (idx + 1));
+                var items = Array.from(box.querySelectorAll('.suggested-player-item'));
+                var pids = items.map(function(li) { return parseInt(li.getAttribute('data-pid'), 10); });
+                var posMap = {};
+                items.forEach(function(li) {
+                    posMap[String(li.getAttribute('data-pid'))] = li.getAttribute('data-pos') || 'Any';
+                });
+
+                var avgR = 1500.0;
+                var rmsRd = 200.0;
+                var stdVal = 0.0;
+                if (canSeeGlicko && pids.length > 0) {
+                    var rVals = pids.map(function(p) { return (ratingsMap[String(p)] && ratingsMap[String(p)].rating) || 1500.0; });
+                    var rdVals = pids.map(function(p) { return (ratingsMap[String(p)] && ratingsMap[String(p)].rd) || 200.0; });
+                    avgR = rVals.reduce(function(a, b) { return a + b; }, 0) / rVals.length;
+                    rmsRd = Math.sqrt(rdVals.reduce(function(a, b) { return a + b * b; }, 0) / rdVals.length);
+                    stdVal = Math.sqrt(rVals.reduce(function(a, b) { return a + Math.pow(b - avgR, 2); }, 0) / rVals.length);
+
+                    var metaBox = box.querySelector('.suggested-team-rating-meta');
+                    if (metaBox) {
+                        var rEl = metaBox.querySelector('.team-rating-val');
+                        var rdEl = metaBox.querySelector('.team-rd-val');
+                        if (rEl) rEl.textContent = avgR.toFixed(1);
+                        if (rdEl) rdEl.textContent = rmsRd.toFixed(1);
+                    }
+                }
+                teamRatings.push(avgR);
+                teamRds.push(rmsRd);
+                teamStds.push(stdVal);
+
+                teamsPayload.push({
+                    label: label,
+                    players: pids,
+                    rating: Math.round(avgR * 10) / 10,
+                    rd: Math.round(rmsRd * 10) / 10,
+                    rating_std: Math.round(stdVal * 10) / 10,
+                    considered_positions: posMap
+                });
+            });
+
+            if (canSeeGlicko && teamRatings.length >= 2) {
+                var rDiff = Math.max.apply(null, teamRatings) - Math.min.apply(null, teamRatings);
+                var rdDiff = Math.max.apply(null, teamRds) - Math.min.apply(null, teamRds);
+                var sDiff = Math.max.apply(null, teamStds) - Math.min.apply(null, teamStds);
+                var diffEl = document.getElementById('suggested-rating-diff-val');
+                if (diffEl) diffEl.textContent = rDiff.toFixed(1);
+                var stdRdEl = document.getElementById('suggested-std-rd-val');
+                if (stdRdEl) stdRdEl.textContent = sDiff.toFixed(1) + ' / ' + rdDiff.toFixed(1);
+            }
+
+            var lockInput = document.getElementById('lock-lineup-teams-json');
+            if (lockInput) {
+                lockInput.value = JSON.stringify(teamsPayload);
+            }
+
+            var generatedEl = document.getElementById('generated-teams');
+            if (generatedEl && teamsPayload.length >= 2) {
+                generatedEl.textContent = JSON.stringify({
+                    team_a: teamsPayload[0].players,
+                    team_b: teamsPayload[1].players
+                });
+            }
+        }
+
+        function swapOrMoveItems(itemA, itemB) {
+            if (!itemA || !itemB || itemA === itemB) return;
+            var parentA = itemA.parentNode;
+            var parentB = itemB.parentNode;
+            if (!parentA || !parentB) return;
+            var nextA = itemA.nextSibling === itemB ? itemA : itemA.nextSibling;
+            parentB.insertBefore(itemA, itemB);
+            parentA.insertBefore(itemB, nextA);
+            syncSuggestedTeamsState();
+        }
+
+        grid.querySelectorAll('.suggested-player-item').forEach(function(item) {
+            item.addEventListener('dragstart', function(e) {
+                draggedItem = item;
+                item.style.opacity = '0.5';
+                if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+            });
+            item.addEventListener('dragend', function() {
+                item.style.opacity = '';
+                draggedItem = null;
+            });
+            item.addEventListener('dragover', function(e) {
+                e.preventDefault();
+                item.style.background = 'rgba(128, 222, 234, 0.16)';
+            });
+            item.addEventListener('dragleave', function() {
+                item.style.background = '';
+            });
+            item.addEventListener('drop', function(e) {
+                e.preventDefault();
+                e.stopPropagation();
+                item.style.background = '';
+                if (draggedItem && draggedItem !== item) {
+                    swapOrMoveItems(draggedItem, item);
+                }
+            });
+            item.addEventListener('click', function(e) {
+                e.stopPropagation();
+                if (!selectedItem) {
+                    selectedItem = item;
+                    item.style.outline = '1px solid #80deea';
+                    item.style.background = 'rgba(128, 222, 234, 0.16)';
+                } else if (selectedItem === item) {
+                    clearSelection();
+                } else {
+                    var first = selectedItem;
+                    clearSelection();
+                    swapOrMoveItems(first, item);
+                }
+            });
+        });
+
+        grid.querySelectorAll('.suggested-team-box').forEach(function(box) {
+            var listEl = box.querySelector('.suggested-team-list');
+            box.addEventListener('dragover', function(e) {
+                e.preventDefault();
+            });
+            box.addEventListener('drop', function(e) {
+                e.preventDefault();
+                if (draggedItem && listEl && draggedItem.parentNode !== listEl) {
+                    listEl.appendChild(draggedItem);
+                    syncSuggestedTeamsState();
+                }
+            });
+            box.addEventListener('click', function() {
+                if (selectedItem && listEl && selectedItem.parentNode !== listEl) {
+                    var moving = selectedItem;
+                    clearSelection();
+                    listEl.appendChild(moving);
+                    syncSuggestedTeamsState();
+                }
+            });
+        });
+        {% endif %}
+    })();
+    </script>
 
 {% endif %}
