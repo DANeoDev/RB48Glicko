@@ -1594,7 +1594,7 @@ window.matchBettingMap = {{ (match_betting_map or {}) | tojson }};
                     glickoBox +
                     `</div>`;
             } else {
-                const commRows = (cf.teams || []).map((t, i) => `${i + 1}. ${esc(t.label)} (Ø ${t.avg_rank ?? '—'})`).join(' · ');
+                const commRows = (cf.teams || []).map((t, i) => `${i + 1}. ${esc(t.label)} (${t.avg_prob !== null && t.avg_prob !== undefined ? Number(t.avg_prob).toFixed(1) + '% · ' : ''}Ø ${t.avg_rank ?? '—'})`).join(' · ');
                 const gRows = (gf.teams || []).slice().sort((a, b) => a.rank - b.rank).map(t => `${t.rank}. ${esc(t.label)} (${Number(t.prob).toFixed(1)}%)`).join(' · ');
                 const glickoBox = gRows
                     ? `<div style="padding:8px 10px; border-radius:6px; background:rgba(123,82,197,0.14); border:1px solid rgba(123,82,197,0.35);">🤖 <strong>Glicko-2:</strong> ${gRows}</div>`
@@ -1614,7 +1614,9 @@ window.matchBettingMap = {{ (match_betting_map or {}) | tojson }};
                 listEl.innerHTML = bets.map(b => {
                     const txt = info.num_teams === 2
                         ? `A: ${Number(b.prob_a).toFixed(0)}% · U: ${Number(b.prob_draw).toFixed(0)}% · B: ${Number(b.prob_b).toFixed(0)}%`
-                        : esc((b.tournament_ranks || []).map((l, i) => `${i + 1}. ${l}`).join(' · '));
+                        : (b.tournament_probs
+                            ? esc((b.tournament_ranks || []).map((l, i) => `${i + 1}. ${l} (${Number(b.tournament_probs[l] ?? 0).toFixed(0)}%)`).join(' · '))
+                            : esc((b.tournament_ranks || []).map((l, i) => `${i + 1}. ${l}`).join(' · ')));
                     return `<div style="display:flex; justify-content:space-between; padding:7px 10px; background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.1); border-radius:6px; font-size:12.5px;"><strong>${esc(b.display_name)}</strong><span>${txt}</span></div>`;
                 }).join('');
             }

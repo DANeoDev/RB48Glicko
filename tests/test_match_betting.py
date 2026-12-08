@@ -348,6 +348,19 @@ class MatchBettingTests(unittest.TestCase):
             self.assertEqual(summary["community_forecast"]["mode"], "tournament")
             self.assertEqual(summary["community_forecast"]["teams"][0]["label"], "Team B")
             self.assertEqual(summary["community_forecast"]["teams"][0]["first_place_pct"], 100.0)
+
+            # Probability-based tournament bet derives implicit 1./2./3. ranking
+            res_tourn = cast_match_bet(
+                acc_conn,
+                lid_tourn,
+                self.user2_id,
+                tournament_probs={"Team A": 25, "Team B": 55, "Team C": 20},
+            )
+            self.assertEqual(res_tourn["tournament_ranks"], ["Team B", "Team A", "Team C"])
+            summary2 = build_lineup_betting_summary(acc_conn, lineup, current_user_id=self.user2_id)
+            self.assertEqual(summary2["user_bet"]["tournament_probs"]["Team B"], 55.0)
+            self.assertEqual(summary2["community_forecast"]["teams"][0]["label"], "Team B")
+            self.assertEqual(summary2["community_forecast"]["teams"][0]["avg_prob"], 55.0)
         finally:
             acc_conn.close()
 

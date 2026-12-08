@@ -886,6 +886,7 @@ def api_cast_lineup_bet(lineup_id: int):
             prob_draw=data.get("prob_draw"),
             prob_b=data.get("prob_b"),
             tournament_ranks=data.get("tournament_ranks"),
+            tournament_probs=data.get("tournament_probs"),
         )
         from scripts.accounts.betting import get_lineup_by_id
         lineup = get_lineup_by_id(acc_conn, lineup_id)

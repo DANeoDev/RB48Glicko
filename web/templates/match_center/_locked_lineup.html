@@ -91,7 +91,7 @@
                 <strong style="font-size: 13px; color: #80deea;">🗳️ {{ t('match_center.community_forecast_title', 'Mitglieder-Prognose') }}</strong>
                 <span class="muted" style="font-size: 11.5px;" id="community-forecast-meta">
                     {{ locked_lineup.bet_count }} {{ t('match_center.bets_unit', 'Tipps') }}
-                    {% if locked_lineup.num_teams == 2 and locked_lineup.community_forecast.avg_fairness is not none %}
+                    {% if locked_lineup.community_forecast.avg_fairness is not none %}
                         · {{ t('match_center.fairness_label', 'Fairness:') }} {{ '%.0f' | format(locked_lineup.community_forecast.avg_fairness) }}%
                     {% endif %}
                 </span>
@@ -116,7 +116,10 @@
                         {% for tf in locked_lineup.community_forecast.teams %}
                         <div style="display: flex; justify-content: space-between;">
                             <strong>{{ loop.index }}. {{ tf.label }}</strong>
-                            <span class="muted">Ø Platz {{ tf.avg_rank }} ({{ tf.first_place_pct }}% auf Platz 1)</span>
+                            <span class="muted">
+                                {% if tf.avg_prob is not none %}{{ '%.1f' | format(tf.avg_prob) }}% · {% endif %}
+                                Ø Platz {{ tf.avg_rank }} ({{ tf.first_place_pct }}% auf Platz 1)
+                            </span>
                         </div>
                         {% endfor %}
                     </div>
@@ -159,22 +162,31 @@
                 </div>
             </div>
         {% else %}
-            {% set ub_ranks = locked_lineup.user_bet.tournament_ranks if locked_lineup.user_bet and locked_lineup.user_bet.tournament_ranks else [] %}
-            <div style="margin-bottom: 10px;">
-                <strong style="font-size: 13px;">🏆 {{ t('match_center.tournament_bet_title', 'Dein Turnier-Tipp (Platzierung)') }}</strong>
+            {% set ub_probs = locked_lineup.user_bet.tournament_probs if locked_lineup.user_bet and locked_lineup.user_bet.tournament_probs else {} %}
+            {% set equal_pct = (100.0 / locked_lineup.num_teams) | round(0) | int %}
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px;">
+                <strong style="font-size: 13px;">🏆 {{ t('match_center.tournament_prob_title', 'Dein Turnier-Tipp (Sieg-Wahrscheinlichkeit, Summe = 100%)') }}</strong>
+                <span id="bet-tournament-live-summary" style="font-size: 12px; font-weight: 700; color: #80deea;"></span>
             </div>
-            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px;">
-                {% for idx in range(locked_lineup.num_teams) %}
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px;">
+                {% for tinfo in locked_lineup.teams %}
+                {% set init_p = ub_probs.get(tinfo.label, equal_pct) | round | int %}
                 <div>
-                    <label for="bet-rank-{{ idx }}" style="display: block; font-size: 12px; font-weight: 700; margin-bottom: 4px;">
-                        {{ idx + 1 }}. {{ t('match_center.place_label', 'Platz') }}
+                    <label for="bet-tprob-{{ loop.index0 }}" style="display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; margin-bottom: 4px;">
+                        <span>{{ tinfo.label }}</span>
+                        <span class="bet-tprob-val" data-label="{{ tinfo.label }}">{{ init_p }}%</span>
                     </label>
-                    <select id="bet-rank-{{ idx }}" class="bet-tournament-rank-select" data-place="{{ idx }}" style="width: 100%; padding: 6px 8px; border-radius: 6px;">
-                        {% for tinfo in locked_lineup.teams %}
-                            {% set default_sel = ub_ranks[idx] if ub_ranks | length > idx else locked_lineup.teams[idx].label %}
-                            <option value="{{ tinfo.label }}" {% if tinfo.label == default_sel %}selected{% endif %}>{{ tinfo.label }}</option>
-                        {% endfor %}
-                    </select>
+                    <input
+                        type="range"
+                        id="bet-tprob-{{ loop.index0 }}"
+                        class="bet-tournament-prob-slider"
+                        data-label="{{ tinfo.label }}"
+                        min="0"
+                        max="100"
+                        step="1"
+                        value="{{ init_p }}"
+                        style="width: 100%; accent-color: #80deea;"
+                    >
                 </div>
                 {% endfor %}
             </div>
@@ -259,6 +271,67 @@
             'Team A: ' + probs.prob_a.toFixed(0) + '% · Remis: ' + probs.prob_draw.toFixed(0) + '% · Team B: ' + probs.prob_b.toFixed(0) + '%';
     }
 
+    var tSliders = Array.from(document.querySelectorAll('.bet-tournament-prob-slider'));
+    var tLiveSummary = document.getElementById('bet-tournament-live-summary');
+
+    function getTournamentProbsMap() {
+        var out = {};
+        tSliders.forEach(function(s) {
+            out[s.getAttribute('data-label')] = Math.round(parseFloat(s.value) || 0);
+        });
+        // Ensure exact 100 sum
+        var keys = Object.keys(out);
+        if (keys.length > 0) {
+            var sum = keys.reduce(function(a, k) { return a + out[k]; }, 0);
+            if (sum !== 100) {
+                out[keys[keys.length - 1]] = Math.max(0, out[keys[keys.length - 1]] + (100 - sum));
+            }
+        }
+        return out;
+    }
+
+    function updateTournamentLiveReadout() {
+        if (numTeams < 3 || tSliders.length === 0) return;
+        var map = getTournamentProbsMap();
+        document.querySelectorAll('.bet-tprob-val').forEach(function(el) {
+            var lbl = el.getAttribute('data-label');
+            el.textContent = (map[lbl] || 0) + '%';
+        });
+        if (tLiveSummary) {
+            var ranked = Object.keys(map).sort(function(a, b) { return map[b] - map[a]; });
+            tLiveSummary.textContent = '→ ' + ranked.map(function(lbl, i) { return (i + 1) + '. ' + lbl + ' (' + map[lbl] + '%)'; }).join(' · ');
+        }
+    }
+
+    if (tSliders.length > 0) {
+        // Normalize initial values to exact 100
+        var initMap = getTournamentProbsMap();
+        tSliders.forEach(function(s) {
+            s.value = String(initMap[s.getAttribute('data-label')] || 0);
+            s.addEventListener('input', function() {
+                var targetVal = Math.max(0, Math.min(100, Math.round(parseFloat(s.value) || 0)));
+                var others = tSliders.filter(function(o) { return o !== s; });
+                var rem = 100 - targetVal;
+                var othersSum = others.reduce(function(acc, o) { return acc + (parseFloat(o.value) || 0); }, 0);
+                var assigned = 0;
+                others.forEach(function(o, idx) {
+                    var v;
+                    if (idx === others.length - 1) {
+                        v = Math.max(0, rem - assigned);
+                    } else if (othersSum > 0) {
+                        v = Math.round(rem * ((parseFloat(o.value) || 0) / othersSum));
+                    } else {
+                        v = Math.floor(rem / others.length);
+                    }
+                    assigned += v;
+                    o.value = String(v);
+                });
+                updateTournamentLiveReadout();
+            });
+        });
+        updateTournamentLiveReadout();
+    }
+
     if (abSlider) abSlider.addEventListener('input', updateLiveReadout);
     if (drawSlider) drawSlider.addEventListener('input', updateLiveReadout);
     updateLiveReadout();
@@ -270,7 +343,7 @@
         var metaEl = document.getElementById('community-forecast-meta');
         if (metaEl) {
             var metaTxt = (summary.bet_count || 0) + ' Tipps';
-            if (summary.num_teams === 2 && summary.community_forecast && summary.community_forecast.avg_fairness !== null && summary.community_forecast.avg_fairness !== undefined) {
+            if (summary.community_forecast && summary.community_forecast.avg_fairness !== null && summary.community_forecast.avg_fairness !== undefined) {
                 metaTxt += ' · Fairness: ' + Math.round(summary.community_forecast.avg_fairness) + '%';
             }
             metaEl.textContent = metaTxt;
@@ -296,9 +369,10 @@
                 '</div>';
         } else {
             var rowsHtml = (summary.community_forecast.teams || []).map(function(tf, idx) {
+                var probPart = (tf.avg_prob !== null && tf.avg_prob !== undefined) ? (Number(tf.avg_prob).toFixed(1) + '% · ') : '';
                 return '<div style="display: flex; justify-content: space-between;">' +
                     '<strong>' + (idx + 1) + '. ' + tf.label + '</strong>' +
-                    '<span class="muted">Ø Platz ' + tf.avg_rank + ' (' + tf.first_place_pct + '% auf Platz 1)</span>' +
+                    '<span class="muted">' + probPart + 'Ø Platz ' + tf.avg_rank + ' (' + tf.first_place_pct + '% auf Platz 1)</span>' +
                     '</div>';
             }).join('');
             bodyEl.innerHTML = '<div style="display: flex; flex-direction: column; gap: 4px; font-size: 12.5px;">' + rowsHtml + '</div>';
@@ -323,6 +397,11 @@
                     detail = '<span style="color: #80deea;">A: ' + Number(b.prob_a).toFixed(0) + '%</span> · ' +
                              '<span style="color: #ffe082;">U: ' + Number(b.prob_draw).toFixed(0) + '%</span> · ' +
                              '<span style="color: #ce93d8;">B: ' + Number(b.prob_b).toFixed(0) + '%</span>';
+                } else if (b.tournament_probs) {
+                    detail = escapeText((b.tournament_ranks || []).map(function(lbl, i) {
+                        var p = b.tournament_probs[lbl];
+                        return (i + 1) + '. ' + lbl + (p !== undefined ? ' (' + Number(p).toFixed(0) + '%)' : '');
+                    }).join(' · '));
                 } else {
                     detail = escapeText((b.tournament_ranks || []).map(function(lbl, i) { return (i + 1) + '. ' + lbl; }).join(' · '));
                 }
@@ -392,17 +471,7 @@
             if (numTeams === 2) {
                 payload = computeTwoTeamProbs();
             } else {
-                var selects = Array.from(document.querySelectorAll('.bet-tournament-rank-select'));
-                selects.sort(function(a, b) { return parseInt(a.getAttribute('data-place'), 10) - parseInt(b.getAttribute('data-place'), 10); });
-                var ranks = selects.map(function(s) { return s.value; });
-                if (new Set(ranks).size !== ranks.length) {
-                    if (feedbackEl) {
-                        feedbackEl.style.color = '#ff9999';
-                        feedbackEl.textContent = 'Jedes Team darf nur einmal platziert werden.';
-                    }
-                    return;
-                }
-                payload = { tournament_ranks: ranks };
+                payload = { tournament_probs: getTournamentProbsMap() };
             }
 
             if (feedbackEl) {

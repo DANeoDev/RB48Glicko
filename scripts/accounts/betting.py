@@ -260,6 +260,7 @@ def cast_match_bet(
     prob_draw: float | None = None,
     prob_b: float | None = None,
     tournament_ranks: list[str] | None = None,
+    tournament_probs: dict | None = None,
     now_dt: datetime | None = None,
 ) -> dict:
     """Validate and upsert a user's bet on a locked lineup."""
@@ -277,6 +278,7 @@ def cast_match_bet(
 
     perceived_fairness = None
     ranks_json = None
+    probs_json = None
 
     if num_teams == 2:
         try:
@@ -296,28 +298,53 @@ def cast_match_bet(
         perceived_fairness = round(max(0.0, 100.0 - abs(pa - pb)), 1)
     else:
         pa = pd = pb = None
-        cleaned = [str(x).strip() for x in (tournament_ranks or []) if str(x).strip()]
-        if len(cleaned) != len(team_labels) or set(cleaned) != set(team_labels):
-            raise ValueError("Bitte weise jedem Team genau einen Platz (1., 2., 3., ...) zu.")
-        ranks_json = json.dumps(cleaned)
+        if isinstance(tournament_probs, dict) and tournament_probs:
+            parsed_probs = {}
+            for lbl in team_labels:
+                try:
+                    val = float(tournament_probs.get(lbl, 0.0))
+                except (TypeError, ValueError):
+                    raise ValueError("Ungültige Wahrscheinlichkeitswerte.")
+                if val < 0:
+                    raise ValueError("Wahrscheinlichkeiten dürfen nicht negativ sein.")
+                parsed_probs[lbl] = val
+            total_p = sum(parsed_probs.values())
+            if abs(total_p - 100.0) > 0.8 or total_p <= 0:
+                raise ValueError("Die Wahrscheinlichkeiten müssen zusammen 100% ergeben.")
+            norm_probs = {lbl: round(v * 100.0 / total_p, 1) for lbl, v in parsed_probs.items()}
+            # Adjust last label for exact 100.0 sum
+            diff = round(100.0 - sum(norm_probs.values()), 1)
+            last_lbl = team_labels[-1]
+            norm_probs[last_lbl] = round(norm_probs[last_lbl] + diff, 1)
+            probs_json = json.dumps(norm_probs)
+            # Implicit ranking sorted descending by probability (tie-breaker: team order)
+            ranked = sorted(team_labels, key=lambda l: (-norm_probs[l], team_labels.index(l)))
+            ranks_json = json.dumps(ranked)
+            perceived_fairness = round(max(0.0, 100.0 - (max(norm_probs.values()) - min(norm_probs.values()))), 1)
+        else:
+            cleaned = [str(x).strip() for x in (tournament_ranks or []) if str(x).strip()]
+            if len(cleaned) != len(team_labels) or set(cleaned) != set(team_labels):
+                raise ValueError("Bitte weise jedem Team genau einen Platz (1., 2., 3., ...) zu.")
+            ranks_json = json.dumps(cleaned)
 
     now_iso = get_cologne_timestamp_str()
     acc_conn.execute(
         """
         INSERT INTO match_bets (
             lineup_id, user_id, prob_a, prob_draw, prob_b,
-            tournament_ranks_json, perceived_fairness, created_at, updated_at
+            tournament_ranks_json, tournament_probs_json, perceived_fairness, created_at, updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(lineup_id, user_id) DO UPDATE SET
             prob_a = excluded.prob_a,
             prob_draw = excluded.prob_draw,
             prob_b = excluded.prob_b,
             tournament_ranks_json = excluded.tournament_ranks_json,
+            tournament_probs_json = excluded.tournament_probs_json,
             perceived_fairness = excluded.perceived_fairness,
             updated_at = excluded.updated_at
         """,
-        (int(lineup_id), int(user_id), pa, pd, pb, ranks_json, perceived_fairness, now_iso, now_iso),
+        (int(lineup_id), int(user_id), pa, pd, pb, ranks_json, probs_json, perceived_fairness, now_iso, now_iso),
     )
     eligible, actual, rate = _sync_lineup_participation(acc_conn, int(lineup_id))
     acc_conn.commit()
@@ -327,6 +354,7 @@ def cast_match_bet(
         "prob_draw": pd,
         "prob_b": pb,
         "tournament_ranks": json.loads(ranks_json) if ranks_json else None,
+        "tournament_probs": json.loads(probs_json) if probs_json else None,
         "perceived_fairness": perceived_fairness,
         "eligible_voter_count": eligible,
         "actual_voter_count": actual,
@@ -357,6 +385,8 @@ def build_lineup_betting_summary(acc_conn, lineup: dict, current_user_id: int | 
     for row in bet_rows:
         display_name = (row["attendance_name"] or row["username"] or f"User #{row['user_id']}").strip()
         t_ranks = json.loads(row["tournament_ranks_json"]) if row["tournament_ranks_json"] else None
+        raw_t_probs = row["tournament_probs_json"] if "tournament_probs_json" in row.keys() else None
+        t_probs = json.loads(raw_t_probs) if raw_t_probs else None
         item = {
             "user_id": int(row["user_id"]),
             "display_name": display_name,
@@ -364,6 +394,7 @@ def build_lineup_betting_summary(acc_conn, lineup: dict, current_user_id: int | 
             "prob_draw": row["prob_draw"],
             "prob_b": row["prob_b"],
             "tournament_ranks": t_ranks,
+            "tournament_probs": t_probs,
             "perceived_fairness": row["perceived_fairness"],
             "updated_at": row["updated_at"],
         }
@@ -391,8 +422,14 @@ def build_lineup_betting_summary(acc_conn, lineup: dict, current_user_id: int | 
     else:
         team_labels = [t.get("label") for t in teams]
         rank_sums = {lbl: 0.0 for lbl in team_labels}
+        prob_sums = {lbl: 0.0 for lbl in team_labels}
+        prob_count = 0
         first_counts = {lbl: 0 for lbl in team_labels}
         for b in bets_list:
+            if b.get("tournament_probs"):
+                prob_count += 1
+                for lbl in team_labels:
+                    prob_sums[lbl] += float(b["tournament_probs"].get(lbl, 0.0))
             for pos_idx, lbl in enumerate(b.get("tournament_ranks") or []):
                 if lbl in rank_sums:
                     rank_sums[lbl] += (pos_idx + 1)
@@ -401,16 +438,28 @@ def build_lineup_betting_summary(acc_conn, lineup: dict, current_user_id: int | 
         t_summary = []
         for lbl in team_labels:
             avg_rank = round(rank_sums[lbl] / bet_count, 2) if bet_count > 0 else None
+            avg_prob = round(prob_sums[lbl] / prob_count, 1) if prob_count > 0 else None
             first_pct = round((first_counts[lbl] / bet_count) * 100.0, 1) if bet_count > 0 else None
             t_summary.append({
                 "label": lbl,
+                "avg_prob": avg_prob,
                 "avg_rank": avg_rank,
                 "first_place_pct": first_pct,
             })
-        t_summary.sort(key=lambda x: (x["avg_rank"] is None, x["avg_rank"] if x["avg_rank"] is not None else 999))
+        t_summary.sort(
+            key=lambda x: (
+                x["avg_prob"] is None,
+                -(x["avg_prob"] or 0.0),
+                x["avg_rank"] is None,
+                x["avg_rank"] if x["avg_rank"] is not None else 999,
+            )
+        )
+        fair_vals = [b["perceived_fairness"] for b in bets_list if b["perceived_fairness"] is not None]
+        avg_fair = round(sum(fair_vals) / len(fair_vals), 1) if fair_vals else None
         community_forecast = {
             "mode": "tournament",
             "teams": t_summary,
+            "avg_fairness": avg_fair,
         }
 
     kickoff_dt = parse_kickoff_datetime(lineup["kickoff_at"])

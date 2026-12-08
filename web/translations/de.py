@@ -661,6 +661,7 @@ TRANSLATIONS_DE = {
     "match_center.team_tendency_label": "Sieg-Tendenz",
     "match_center.draw_prob_label": "Unentschieden-Anteil",
     "match_center.tournament_bet_title": "Dein Turnier-Tipp (Platzierung)",
+    "match_center.tournament_prob_title": "Dein Turnier-Tipp (Sieg-Wahrscheinlichkeit, Summe = 100%)",
     "match_center.place_label": "Platz",
     "match_center.save_bet_btn": "Tipp speichern",
     "match_center.tournament_prefill_label": "In Spielformular laden:",

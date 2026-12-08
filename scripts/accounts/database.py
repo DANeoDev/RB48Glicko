@@ -212,6 +212,7 @@ def create_account_tables(connection):
             prob_draw REAL,
             prob_b REAL,
             tournament_ranks_json TEXT,
+            tournament_probs_json TEXT,
             perceived_fairness REAL,
             lineup_voter_count INTEGER NOT NULL DEFAULT 0,
             lineup_participation_rate REAL NOT NULL DEFAULT 0.0,
@@ -239,6 +240,8 @@ def create_account_tables(connection):
         connection.execute("ALTER TABLE match_bets ADD COLUMN lineup_voter_count INTEGER NOT NULL DEFAULT 0")
     if "lineup_participation_rate" not in bet_cols:
         connection.execute("ALTER TABLE match_bets ADD COLUMN lineup_participation_rate REAL NOT NULL DEFAULT 0.0")
+    if "tournament_probs_json" not in bet_cols:
+        connection.execute("ALTER TABLE match_bets ADD COLUMN tournament_probs_json TEXT")
 
     # Column migrations for existing tables
     cursor = connection.execute("PRAGMA table_info(users)")
