@@ -177,7 +177,18 @@ class MatchBettingTests(unittest.TestCase):
             m_html = m_resp.get_data(as_text=True)
             self.assertIn("match-bet-history-btn", m_html)
             self.assertIn("openHistoryBetsModal", m_html)
-            self.assertNotIn("Glicko-2:", m_html)
+            # Admin (has glicko_user) sees Glicko-2 comparison on /matches
+            self.assertIn('"glicko_forecast":', m_html)
+            self.assertIn("🤖", m_html)
+
+            # Regular user (no glicko_user) does NOT see Glicko-2 forecast on /matches
+            with client.session_transaction() as sess:
+                sess["user_id"] = self.user1_id
+            m_user_resp = client.get("/matches")
+            self.assertEqual(m_user_resp.status_code, 200)
+            m_user_html = m_user_resp.get_data(as_text=True)
+            self.assertIn("match-bet-history-btn", m_user_html)
+            self.assertNotIn('"glicko_forecast":', m_user_html)
 
             # Nostradamus leaderboard reflects Team A win (Alice=3 pts, Bob=0 pts)
             n_resp = client.get("/stats/nostradamus")
