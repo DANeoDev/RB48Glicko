@@ -568,7 +568,7 @@
                 <span class="mvp-anonymous-tag">🔒 {{ t('matches.mvp_anonymous_tag', 'Anonyme Stimmabgabe') }}</span>
                 <div class="modal-actions" style="display: flex; gap: 10px; align-items: center;">
                     <button type="button" class="secondary" id="btn-cancel-mvp">{{ t('common.cancel', 'Abbrechen') }}</button>
-                    <button type="submit" class="primary" id="btn-submit-mvp" style="background: linear-gradient(135deg, #dfc289, #ffd700); color: #161818; font-weight: bold; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; touch-action: manipulation;">
+                    <button type="button" class="primary" id="btn-submit-mvp" onclick="window.submitMvpVote && window.submitMvpVote(event);" style="background: linear-gradient(135deg, #dfc289, #ffd700); color: #161818; font-weight: bold; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; touch-action: manipulation;">
                         ⭐ {{ t('matches.mvp_submit_btn', 'Stimmen abgeben') }}
                     </button>
                 </div>
@@ -1200,15 +1200,9 @@
         }
     }
 
+    window.submitMvpVote = handleMvpVoteSubmit;
     if (form) {
         form.addEventListener('submit', handleMvpVoteSubmit);
-    }
-    if (submitBtn) {
-        submitBtn.addEventListener('click', (e) => {
-            if (!isSubmittingVote) {
-                handleMvpVoteSubmit(e);
-            }
-        });
     }
 })();
 
