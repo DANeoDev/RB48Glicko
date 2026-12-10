@@ -836,7 +836,15 @@
                 title.className = 'batch-match-title';
                 const gameNum = gameTpl.replace('{number}', idx + 1);
                 const pitchLabel = m.pitch === 'hf' ? 'Halbfeld (HF)' : 'Soccerbox (BOX)';
-                title.innerHTML = `<span>⚽ ${gameNum}</span> <span class="muted" style="font-size: 12px; font-weight: normal; background: rgba(255, 255, 255, 0.05); padding: 2px 6px; border-radius: 4px;">${pitchLabel}</span>`;
+                const lblA = m.label_a || 'Team A';
+                const lblB = m.label_b || 'Team B';
+                const matchupBadge = (m.is_tournament || lblA !== 'Team A' || lblB !== 'Team B')
+                    ? ` <span style="font-size: 12px; color: #80deea; font-weight: 700;">· ${lblA} vs ${lblB}</span>`
+                    : '';
+                const tournBadge = m.is_tournament
+                    ? ` <span style="font-size: 11px; background: rgba(255, 213, 79, 0.16); color: #ffd54f; border: 1px solid rgba(255, 213, 79, 0.35); padding: 1px 6px; border-radius: 4px; font-weight: 600;">🏆 Turnier (0,5×)</span>`
+                    : '';
+                title.innerHTML = `<span>⚽ ${gameNum}</span>${matchupBadge} <span class="muted" style="font-size: 12px; font-weight: normal; background: rgba(255, 255, 255, 0.05); padding: 2px 6px; border-radius: 4px;">${pitchLabel}</span>${tournBadge}`;
 
                 const actions = document.createElement('div');
                 actions.className = 'batch-match-actions';
@@ -882,7 +890,18 @@
                     const teamName = document.createElement('div');
                     teamName.className = 'batch-team-name';
                     const count = (m['team_' + teamKey] ? m['team_' + teamKey].length : 0) + (m['external_' + teamKey] || 0);
-                    teamName.textContent = `${teamKey === 'a' ? 'Team A' : 'Team B'} (${count})`;
+                    const displayLabel = teamKey === 'a' ? (m.label_a || 'Team A') : (m.label_b || 'Team B');
+                    teamName.textContent = `${displayLabel} (${count})`;
+                    if (displayLabel === 'Team C') {
+                        teamName.style.color = '#ffd54f';
+                        box.style.borderLeftColor = '#ffd54f';
+                    } else if (displayLabel === 'Team D') {
+                        teamName.style.color = '#ce93d8';
+                        box.style.borderLeftColor = '#ce93d8';
+                    } else if (displayLabel === 'Team B' && teamKey === 'a') {
+                        teamName.style.color = '#ff8a9e';
+                        box.style.borderLeftColor = '#ff6b81';
+                    }
 
                     const chips = document.createElement('div');
                     chips.className = 'batch-players-chips';
@@ -1340,6 +1359,8 @@
             }
             currentBatchMatches = matchesList.map(m => ({
                 pitch: m.pitch || 'box',
+                label_a: m.label_a || 'Team A',
+                label_b: m.label_b || 'Team B',
                 team_a: (m.team_a || []).map(p => parseInt(p, 10)),
                 team_b: (m.team_b || []).map(p => parseInt(p, 10)),
                 external_a: m.external_a || 0,

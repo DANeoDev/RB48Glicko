@@ -568,6 +568,8 @@
             for (var j = i + 1; j < teams.length; j++) {
                 matchesList.push({
                     pitch: lineupData.pitch || 'box',
+                    label_a: teams[i].label || ('Team ' + (i + 1)),
+                    label_b: teams[j].label || ('Team ' + (j + 1)),
                     team_a: teams[i].players || [],
                     team_b: teams[j].players || [],
                     external_a: 0,
@@ -576,6 +578,24 @@
                     goals_b: 0,
                     is_tournament: isTourn
                 });
+            }
+        }
+        if (isTourn) {
+            for (var i = 0; i < teams.length; i++) {
+                for (var j = i + 1; j < teams.length; j++) {
+                    matchesList.push({
+                        pitch: lineupData.pitch || 'box',
+                        label_a: teams[j].label || ('Team ' + (j + 1)),
+                        label_b: teams[i].label || ('Team ' + (i + 1)),
+                        team_a: teams[j].players || [],
+                        team_b: teams[i].players || [],
+                        external_a: 0,
+                        external_b: 0,
+                        goals_a: 0,
+                        goals_b: 0,
+                        is_tournament: true
+                    });
+                }
             }
         }
         if (typeof window.setMatchFormTeams === 'function') {
