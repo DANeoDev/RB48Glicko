@@ -461,6 +461,14 @@ def _handle_save_match(data, is_xhr, connection, players):
             if goals_a_int < 0 or goals_b_int < 0:
                 raise ValueError(f"Spiel {idx}: Tore dürfen nicht negativ sein.")
 
+            raw_is_tourn = m.get("is_tournament")
+            if raw_is_tourn is None and hasattr(data, "get"):
+                raw_is_tourn = data.get("is_tournament")
+            m_is_tournament = (
+                raw_is_tourn is True
+                or str(raw_is_tourn).strip().lower() in ("1", "true", "on", "yes")
+            )
+
             parsed_matches.append({
                 "date": m_date,
                 "pitch": m_pitch,
@@ -470,6 +478,7 @@ def _handle_save_match(data, is_xhr, connection, players):
                 "external_b": m_ext_b,
                 "goals_a": goals_a_int,
                 "goals_b": goals_b_int,
+                "is_tournament": m_is_tournament,
             })
 
         created_match_ids = []
@@ -484,6 +493,7 @@ def _handle_save_match(data, is_xhr, connection, players):
                 m["goals_b"],
                 len(m["team_a"]) + m["external_a"],
                 len(m["team_b"]) + m["external_b"],
+                is_tournament=m["is_tournament"],
             )
             created_match_ids.append(match_id)
 
@@ -828,6 +838,8 @@ def match_center():
             if locked_lineup.get("pitch") in ("box", "hf"):
                 pitch = locked_lineup["pitch"]
 
+        is_tournament_form = bool(locked_lineup and int(locked_lineup.get("num_teams") or 2) >= 3)
+
         return render_template(
             "match_center.html",
             players=players,
@@ -837,6 +849,7 @@ def match_center():
             result=result,
             result_ratings_map=result_ratings_map,
             locked_lineup=locked_lineup,
+            is_tournament=is_tournament_form,
             mode=mode,
             pitch=pitch,
             num_teams=num_teams,

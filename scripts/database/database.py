@@ -44,6 +44,18 @@ def ensure_aliases_schema(connection):
         pass
 
 
+def ensure_matches_schema(connection):
+    """Ensure the matches table has the is_tournament column."""
+    try:
+        cursor = connection.execute("PRAGMA table_info(matches)")
+        columns = [row[1] for row in cursor.fetchall()]
+        if columns and "is_tournament" not in columns:
+            connection.execute("ALTER TABLE matches ADD COLUMN is_tournament INTEGER NOT NULL DEFAULT 0")
+            connection.commit()
+    except Exception:
+        pass
+
+
 def get_connection():
     """Return a connection to the primary RB48 database with foreign keys enabled."""
     connection = sqlite3.connect(get_database_file())
@@ -51,6 +63,7 @@ def get_connection():
     connection.execute("PRAGMA foreign_keys = ON")
     connection.execute("PRAGMA busy_timeout = 5000")
     ensure_aliases_schema(connection)
+    ensure_matches_schema(connection)
     return connection
 
 
@@ -127,7 +140,8 @@ def create_matches_table(connection):
             players_a INTEGER NOT NULL,
             players_b INTEGER NOT NULL,
             goals_a INTEGER NOT NULL,
-            goals_b INTEGER NOT NULL
+            goals_b INTEGER NOT NULL,
+            is_tournament INTEGER NOT NULL DEFAULT 0
         )
     """)
     connection.commit()

@@ -367,6 +367,7 @@ def update_session(
         t1_pitch = calculate_team_rating(team1_ids, team1_total, ratings, pitch_type)
         t2_pitch = calculate_team_rating(team2_ids, team2_total, ratings, pitch_type)
 
+        m_weight = 0.5 if match.get("is_tournament") else 1.0
         for player_id in team1_ids:
             player_games.setdefault(player_id, {}).setdefault(TOTAL, []).append((
                 t1_total,
@@ -375,6 +376,7 @@ def update_session(
                 calculate_teammates_rd(player_id, team1_ids, team1_total, ratings, TOTAL),
                 team1_total,
                 mid,
+                m_weight,
             ))
             player_games[player_id].setdefault(pitch_type, []).append((
                 t1_pitch,
@@ -383,6 +385,7 @@ def update_session(
                 calculate_teammates_rd(player_id, team1_ids, team1_total, ratings, pitch_type),
                 team1_total,
                 mid,
+                m_weight,
             ))
 
         for player_id in team2_ids:
@@ -393,6 +396,7 @@ def update_session(
                 calculate_teammates_rd(player_id, team2_ids, team2_total, ratings, TOTAL),
                 team2_total,
                 mid,
+                m_weight,
             ))
             player_games[player_id].setdefault(pitch_type, []).append((
                 t2_pitch,
@@ -401,6 +405,7 @@ def update_session(
                 calculate_teammates_rd(player_id, team2_ids, team2_total, ratings, pitch_type),
                 team2_total,
                 mid,
+                m_weight,
             ))
 
     # Apply session batch update for all active players
@@ -561,28 +566,29 @@ def _run_single_pass1_step(
             t1_pitch = calculate_team_rating(team1_ids, team1_total, ratings_world, pitch_type)
             t2_pitch = calculate_team_rating(team2_ids, team2_total, ratings_world, pitch_type)
 
+            m_weight = 0.5 if match.get("is_tournament") else 1.0
             for pid in team1_ids:
                 player_games.setdefault(pid, {}).setdefault(TOTAL, []).append((
                     t1_total, t2_total, res1,
                     calculate_teammates_rd(pid, team1_ids, team1_total, ratings_world, TOTAL),
-                    team1_total, mid,
+                    team1_total, mid, m_weight,
                 ))
                 player_games[pid].setdefault(pitch_type, []).append((
                     t1_pitch, t2_pitch, res1,
                     calculate_teammates_rd(pid, team1_ids, team1_total, ratings_world, pitch_type),
-                    team1_total, mid,
+                    team1_total, mid, m_weight,
                 ))
 
             for pid in team2_ids:
                 player_games.setdefault(pid, {}).setdefault(TOTAL, []).append((
                     t2_total, t1_total, res2,
                     calculate_teammates_rd(pid, team2_ids, team2_total, ratings_world, TOTAL),
-                    team2_total, mid,
+                    team2_total, mid, m_weight,
                 ))
                 player_games[pid].setdefault(pitch_type, []).append((
                     t2_pitch, t1_pitch, res2,
                     calculate_teammates_rd(pid, team2_ids, team2_total, ratings_world, pitch_type),
-                    team2_total, mid,
+                    team2_total, mid, m_weight,
                 ))
 
         for pid, rtypes in player_games.items():

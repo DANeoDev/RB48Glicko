@@ -5,7 +5,7 @@ from scripts.glicko.glicko2 import TOTAL, HF, BOX
 
 def get_matches(connection):
     cursor = connection.execute("""
-        SELECT match_id, date, pitch, players_a, players_b, goals_a, goals_b
+        SELECT match_id, date, pitch, players_a, players_b, goals_a, goals_b, is_tournament
         FROM matches
         ORDER BY match_id
     """)
@@ -20,6 +20,7 @@ def get_matches(connection):
             "players_b": int(row["players_b"]),
             "goals_a": int(row["goals_a"]),
             "goals_b": int(row["goals_b"]),
+            "is_tournament": bool(row["is_tournament"]),
         }
     return matches
 
@@ -41,6 +42,7 @@ def create_match(
     players_b,
     goals_a,
     goals_b,
+    is_tournament=False,
 ):
     connection.execute(
         """
@@ -51,9 +53,10 @@ def create_match(
             players_a,
             players_b,
             goals_a,
-            goals_b
+            goals_b,
+            is_tournament
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             match_id,
@@ -63,6 +66,7 @@ def create_match(
             players_b,
             goals_a,
             goals_b,
+            1 if is_tournament else 0,
         ),
     )
     connection.commit()
@@ -134,6 +138,7 @@ def get_player_stats(connection):
             m.pitch,
             m.goals_a,
             m.goals_b,
+            m.is_tournament,
             mp.player_id,
             mp.team
         FROM matches m
@@ -149,6 +154,7 @@ def get_player_stats(connection):
         goals_a = row["goals_a"]
         goals_b = row["goals_b"]
         team = row["team"]
+        weight = 0.5 if row["is_tournament"] else 1.0
 
         if player_id not in stats:
             stats[player_id] = {
@@ -164,15 +170,18 @@ def get_player_stats(connection):
         else:
             result = "loss"
 
-        stats[player_id][TOTAL]["games"] += 1
-        stats[player_id][pitch]["games"] += 1
+        stats[player_id][TOTAL]["games"] += weight
+        stats[player_id][pitch]["games"] += weight
 
         result_key = "wins" if result == "win" else "draws" if result == "draw" else "losses"
-        stats[player_id][TOTAL][result_key] += 1
-        stats[player_id][pitch][result_key] += 1
+        stats[player_id][TOTAL][result_key] += weight
+        stats[player_id][pitch][result_key] += weight
 
     for player_stats in stats.values():
         for rating_type in (TOTAL, BOX, HF):
+            for k in ("games", "wins", "draws", "losses"):
+                val = player_stats[rating_type][k]
+                player_stats[rating_type][k] = int(val) if float(val).is_integer() else round(float(val), 1)
             games = player_stats[rating_type]["games"]
             wins = player_stats[rating_type]["wins"]
             draws = player_stats[rating_type]["draws"]

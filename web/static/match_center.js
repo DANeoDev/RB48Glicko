@@ -1118,6 +1118,7 @@
                 external_b: baseMatch.external_b,
                 goals_a: baseMatch.goals_a !== undefined ? baseMatch.goals_a : 0,
                 goals_b: baseMatch.goals_b !== undefined ? baseMatch.goals_b : 0,
+                is_tournament: !!baseMatch.is_tournament,
             });
             renderBatchModal();
             setTimeout(() => {
@@ -1276,6 +1277,7 @@
             const teamAIds = Array.from(teamAInputs).map(inp => parseInt(inp.value, 10)).filter(Boolean);
             const teamBIds = Array.from(teamBInputs).map(inp => parseInt(inp.value, 10)).filter(Boolean);
 
+            const isTournEl = document.getElementById('match-is-tournament');
             currentBatchMatches = [{
                 pitch: pitchVal,
                 team_a: teamAIds,
@@ -1284,6 +1286,7 @@
                 external_b: extB,
                 goals_a: goalsAVal,
                 goals_b: goalsBVal,
+                is_tournament: !!(isTournEl && isTournEl.checked),
             }];
 
             renderBatchModal();

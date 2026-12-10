@@ -638,6 +638,7 @@ def build_match_history(
             "is_win": is_win,
             "is_loss": is_loss,
             "is_draw": is_draw,
+            "is_tournament": bool(match.get("is_tournament", False)),
             "goals_for": goals_for,
             "goals_against": goals_against,
             "individual_player_delta": (

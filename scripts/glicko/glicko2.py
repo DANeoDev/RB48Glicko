@@ -474,6 +474,7 @@ class Glicko2:
         total_effective_difference = 0.0
 
         for item in games:
+            match_weight = float(item[6]) if len(item) >= 7 else 1.0
             if len(item) >= 5:
                 own_team, opp_team, score, tm_rd, raw_size = item[:5]
                 if isinstance(raw_size, (list, tuple)):
@@ -509,7 +510,7 @@ class Glicko2:
             )
 
             team_factor = 1.0 / math.sqrt(max(1, team_size))
-            tm_weight = team_factor * self.teammate_impact(tm_rd)
+            tm_weight = team_factor * self.teammate_impact(tm_rd) * match_weight
 
             total_effective_precision += tm_weight * match_precision
             total_effective_difference += tm_weight * match_diff

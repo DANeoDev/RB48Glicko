@@ -44,6 +44,7 @@ from scripts.analysis.model_analysis import (
     analyze_player_perspective,
 )
 from scripts.analysis.synergies import get_community_synergies, filter_synergies_by_excluded_players
+from scripts.analysis.tournaments import compute_tournament_standings_by_date
 from scripts.database.database import get_connection
 from scripts.database.db_matches import (
     get_player_stats,
@@ -171,7 +172,7 @@ def _subtract_months(ref_date, months):
 
 def _compute_recent_player_stats(connection, player_id, rating_history, months_options=(1, 2, 3, 6, 12)):
     rows = connection.execute("""
-        SELECT m.date, LOWER(m.pitch) AS pitch, m.goals_a, m.goals_b, mp.team
+        SELECT m.date, LOWER(m.pitch) AS pitch, m.goals_a, m.goals_b, m.is_tournament, mp.team
         FROM match_players mp
         JOIN matches m ON m.match_id = mp.match_id
         WHERE mp.player_id = ?
@@ -192,6 +193,7 @@ def _compute_recent_player_stats(connection, player_id, rating_history, months_o
             pitch = row["pitch"] if row["pitch"] in ("box", "hf") else "box"
             ga = int(row["goals_a"] or 0)
             gb = int(row["goals_b"] or 0)
+            weight = 0.5 if row["is_tournament"] else 1.0
             team = str(row["team"] or "").lower()
             is_draw = (ga == gb)
             is_win = (team == "a" and ga > gb) or (team == "b" and gb > ga)
@@ -199,16 +201,19 @@ def _compute_recent_player_stats(connection, player_id, rating_history, months_o
 
             for rt in ("total", pitch):
                 entry = stats_map[rt]
-                entry["games"] += 1
+                entry["games"] += weight
                 if is_draw:
-                    entry["draws"] += 1
+                    entry["draws"] += weight
                 elif is_win:
-                    entry["wins"] += 1
+                    entry["wins"] += weight
                 elif is_loss:
-                    entry["losses"] += 1
+                    entry["losses"] += weight
 
         for rt in ("total", "box", "hf"):
             entry = stats_map[rt]
+            for k in ("games", "wins", "draws", "losses"):
+                v = entry[k]
+                entry[k] = int(v) if float(v).is_integer() else round(float(v), 1)
             g = entry["games"]
             if g > 0:
                 entry["win_percent"] = ((entry["wins"] + 0.5 * entry["draws"]) / g) * 100.0
@@ -567,6 +572,20 @@ def match_history():
         "next_page": page + 1 if page < max_page else None,
     }
 
+    t_matches_dict = {m["match_id"]: m for m in matches if m.get("is_tournament")}
+    t_all_teams = {m["match_id"]: (m.get("team_a_ids", []), m.get("team_b_ids", [])) for m in matches if m.get("is_tournament")}
+    t_players_lookup = {}
+    for m in matches:
+        if m.get("is_tournament"):
+            for pid, pname in zip(m.get("team_a_ids", []), m.get("team_a", [])):
+                t_players_lookup[pid] = {"aliases": [pname]}
+            for pid, pname in zip(m.get("team_b_ids", []), m.get("team_b", [])):
+                t_players_lookup[pid] = {"aliases": [pname]}
+    tournament_standings_by_date = (
+        compute_tournament_standings_by_date(t_matches_dict, t_all_teams, players=t_players_lookup)
+        if t_matches_dict else {}
+    )
+
     return render_template(
         "matches.html",
         matches=page_matches,
@@ -578,6 +597,7 @@ def match_history():
         is_webmaster=has_tier(Tier.WEBMASTER),
         match_voting_status=match_voting_status,
         match_betting_map=match_betting_map,
+        tournament_standings_by_date=tournament_standings_by_date,
         curr_user=curr_user,
     )
 

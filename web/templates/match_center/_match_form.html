@@ -108,6 +108,20 @@
 
                 </div>
 
+                <div class="field" style="display: flex; align-items: center; gap: 8px; margin-top: 6px;">
+                    <label style="display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; margin: 0;">
+                        <input
+                            type="checkbox"
+                            id="match-is-tournament"
+                            name="is_tournament"
+                            value="1"
+                            {% if is_tournament %}checked{% endif %}
+                            style="width: auto; margin: 0; accent-color: #80deea; cursor: pointer;"
+                        >
+                        <span>🏆 {{ t('match_center.is_tournament_label', 'Turnier-Spiel (0,5× Statistik & Glicko-Gewicht)') }}</span>
+                    </label>
+                </div>
+
 
                 <div class="field">
 

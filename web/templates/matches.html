@@ -221,6 +221,17 @@
                                 ⭐ {% if user_vote %}{% if v_status.get('is_box_session') %}{{ t('matches.box_mvp_voted_badge', 'Box-MVP gewählt') }}{% else %}{{ t('matches.mvp_voted_badge', 'MVP gewählt') }}{% endif %}{% else %}{% if v_status.get('is_box_session') %}{{ t('matches.box_mvp_results_badge', 'Box-MVP Ergebnis') }}{% else %}{{ t('matches.mvp_results_badge', 'MVP-Ergebnis') }}{% endif %}{% endif %}
                             </button>
                         {% endif %}
+                        {% if match.get('is_tournament') and tournament_standings_by_date and tournament_standings_by_date.get(match['date']) %}
+                            <button
+                                type="button"
+                                class="match-mvp-btn results match-tournament-table-btn"
+                                data-match-date="{{ match['date'] }}"
+                                title="{{ t('matches.tournament_table_btn_title', 'Turnier-Abschlusstabelle anzeigen') }}"
+                                onclick="event.stopPropagation(); window.openTournamentStandingsModal && window.openTournamentStandingsModal('{{ match['date'] }}');"
+                            >
+                                🏆 {{ t('matches.tournament_table_btn', 'Tabelle') }}
+                            </button>
+                        {% endif %}
                         {% if bet_info %}
                             <button
                                 type="button"
@@ -473,6 +484,16 @@
     </div>
 </div>
 {% endif %}
+
+<div class="modal-bg" id="tournament-standings-modal" style="display: none;">
+    <div class="modal mvp-modal-card" role="dialog" aria-modal="true" style="max-width: 620px; width: 94vw;">
+        <div class="mvp-modal-header">
+            <h3 id="tournament-standings-title">🏆 {{ t('matches.tournament_table_modal_title', 'Turnier-Tabelle') }}</h3>
+            <button type="button" class="mvp-modal-close" id="btn-close-tournament-standings">&times;</button>
+        </div>
+        <div id="tournament-standings-body" style="overflow-x: auto;"></div>
+    </div>
+</div>
 
 <div class="modal-bg" id="history-bets-modal" style="display: none;">
     <div class="modal mvp-modal-card" role="dialog" aria-modal="true" style="max-width: 560px; width: 92vw;">
@@ -1553,6 +1574,48 @@ function handlePageJump(e) {
 window.handlePageJump = handlePageJump;
 
 const timelineData = {{ timeline_data | tojson }};
+window.tournamentStandingsByDate = {{ (tournament_standings_by_date or {}) | tojson }};
+(function() {
+    const tModal = document.getElementById('tournament-standings-modal');
+    const tClose = document.getElementById('btn-close-tournament-standings');
+    const tTitle = document.getElementById('tournament-standings-title');
+    const tBody = document.getElementById('tournament-standings-body');
+
+    function escT(s) {
+        const d = document.createElement('div');
+        d.textContent = s || '';
+        return d.innerHTML;
+    }
+    if (tClose) tClose.addEventListener('click', () => { if (tModal) tModal.style.display = 'none'; });
+    if (tModal) tModal.addEventListener('click', (e) => { if (e.target === tModal) tModal.style.display = 'none'; });
+
+    window.openTournamentStandingsModal = function(matchDate) {
+        const data = (window.tournamentStandingsByDate || {})[matchDate];
+        if (!data || !tModal || !tBody) return;
+        if (tTitle) tTitle.textContent = `🏆 Turnier-Tabelle (${matchDate})`;
+        const rows = (data.standings || []).map(row => {
+            const medal = row.rank === 1 ? '🥇' : row.rank === 2 ? '🥈' : row.rank === 3 ? '🥉' : `${row.rank}.`;
+            const gd = row.gd > 0 ? `+${row.gd}` : `${row.gd}`;
+            const names = (row.player_names || []).join(', ');
+            return `<tr>
+                <td style="text-align:center; font-weight:700;">${medal}</td>
+                <td style="text-align:left;"><strong>${escT(row.label)}</strong><div class="muted" style="font-size:11px;">${escT(names)}</div></td>
+                <td style="text-align:center;">${row.games}</td>
+                <td style="text-align:center;">${row.wins}-${row.draws}-${row.losses}</td>
+                <td style="text-align:center;">${row.gf}:${row.ga}</td>
+                <td style="text-align:center;">${gd}</td>
+                <td style="text-align:center; font-weight:700; color:#80deea;">${row.points}</td>
+            </tr>`;
+        }).join('');
+        tBody.innerHTML = `<table class="ratings-table" style="width:100%; margin:0;">
+            <thead><tr>
+                <th>#</th><th style="text-align:left;">Team</th><th>Sp.</th><th>S-U-N</th><th>Tore</th><th>Diff</th><th>Pkt</th>
+            </tr></thead>
+            <tbody>${rows}</tbody>
+        </table>`;
+        tModal.style.display = 'flex';
+    };
+})();
 window.matchBettingMap = {{ (match_betting_map or {}) | tojson }};
 (function() {
     const modal = document.getElementById('history-bets-modal');

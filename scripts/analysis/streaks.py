@@ -1,6 +1,7 @@
 """Analysis module for active streaks, all-time win/unbeaten streaks, and 30-day improvements."""
 
 from datetime import datetime, timedelta
+from scripts.analysis.tournaments import compute_tournament_standings_by_date
 from scripts.database.db_players import get_players
 from scripts.database.db_ratings import get_ratings, get_player_rating_history
 
@@ -17,12 +18,34 @@ def get_dashboard_streaks(connection):
     """Calculate active win/unbeaten streaks, record streaks, and most improved players overall and per pitch."""
     players = get_players(connection)
     rows = connection.execute("""
-        SELECT m.match_id, m.date, m.pitch, m.goals_a, m.goals_b,
+        SELECT m.match_id, m.date, m.pitch, m.goals_a, m.goals_b, m.is_tournament,
                mp.player_id, mp.team
         FROM matches m
         JOIN match_players mp ON m.match_id = mp.match_id
         ORDER BY m.date ASC, m.match_id ASC
     """).fetchall()
+
+    matches_dict = {}
+    all_teams = {}
+    for r in rows:
+        mid = r["match_id"]
+        if mid not in matches_dict:
+            matches_dict[mid] = {
+                "match_id": mid,
+                "date": r["date"],
+                "pitch": str(r["pitch"] or "").strip().lower(),
+                "goals_a": int(r["goals_a"]),
+                "goals_b": int(r["goals_b"]),
+                "is_tournament": bool(r["is_tournament"]),
+            }
+            all_teams[mid] = ([], [])
+        if r["team"] == "a":
+            all_teams[mid][0].append(r["player_id"])
+        else:
+            all_teams[mid][1].append(r["player_id"])
+
+    tournament_by_date = compute_tournament_standings_by_date(matches_dict, all_teams, players=players)
+    seen_tournament_events = set()
 
     pitch_keys = ("total", "box", "hf")
     player_streaks = {
@@ -49,10 +72,21 @@ def get_dashboard_streaks(connection):
 
         team = r["team"]
         ga, gb = r["goals_a"], r["goals_b"]
-        is_win = (team == "a" and ga > gb) or (team == "b" and gb > ga)
-        is_loss = (team == "a" and ga < gb) or (team == "b" and gb < ga)
+        is_tourn = bool(r["is_tournament"])
+        if is_tourn:
+            outcome = tournament_by_date.get(m_date, {}).get("player_outcomes", {}).get(pid)
+            is_win = outcome == "win"
+            is_loss = outcome == "loss"
+        else:
+            is_win = (team == "a" and ga > gb) or (team == "b" and gb > ga)
+            is_loss = (team == "a" and ga < gb) or (team == "b" and gb < ga)
 
         for pkey in target_pkeys:
+            if is_tourn:
+                ev_key = (pkey, pid, m_date)
+                if ev_key in seen_tournament_events:
+                    continue
+                seen_tournament_events.add(ev_key)
             if m_date and (latest_dates[pkey] is None or m_date > latest_dates[pkey]):
                 latest_dates[pkey] = m_date
 

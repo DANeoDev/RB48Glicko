@@ -76,7 +76,7 @@ def _load_player_matches(connection, player_id):
     """Fetch and prepare match history and Team Glicko-2 expectation data for the player."""
     rows = connection.execute("""
         SELECT m.match_id, m.date, m.pitch, m.players_a, m.players_b,
-               m.goals_a, m.goals_b, mp.player_id, mp.team
+               m.goals_a, m.goals_b, m.is_tournament, mp.player_id, mp.team
         FROM matches m
         JOIN match_players mp ON m.match_id = mp.match_id
         ORDER BY m.date ASC, m.match_id ASC
@@ -94,6 +94,7 @@ def _load_player_matches(connection, player_id):
                 "players_b": int(r["players_b"]) if r["players_b"] is not None else 0,
                 "goals_a": int(r["goals_a"]),
                 "goals_b": int(r["goals_b"]),
+                "is_tournament": bool(r["is_tournament"]),
                 "team_a": [],
                 "team_b": []
             }
@@ -150,6 +151,7 @@ def _load_player_matches(connection, player_id):
                 "is_win": is_win,
                 "is_loss": is_loss,
                 "is_draw": is_draw,
+                "is_tournament": m.get("is_tournament", False),
                 "goals_for": own_goals,
                 "goals_against": opp_goals,
                 "expected_win_prob": expected_win,
@@ -1173,14 +1175,39 @@ def get_player_achievements(connection, player_id, user_has_glicko_tier=True, ac
             for tm in m["own_team_ids"]:
                 partner_games.setdefault(tm, []).append(m)
 
+        from scripts.analysis.tournaments import compute_tournament_standings_by_date
+        t_by_date = compute_tournament_standings_by_date(
+            active_global_matches,
+            {mid: (m["team_a"], m["team_b"]) for mid, m in active_global_matches.items()},
+        )
+        streak_matches = []
+        seen_t_dates = set()
+        for m in active_matches:
+            if m.get("is_tournament"):
+                m_date = m["date"]
+                if m_date in seen_t_dates:
+                    continue
+                seen_t_dates.add(m_date)
+                outcome = t_by_date.get(m_date, {}).get("player_outcomes", {}).get(player_id)
+                if outcome is None:
+                    continue
+                streak_matches.append({
+                    **m,
+                    "is_win": outcome == "win",
+                    "is_draw": outcome == "draw",
+                    "is_loss": outcome == "loss",
+                })
+            else:
+                streak_matches.append(m)
+
         achievements = [
             _eval_century_club(total_games),
-            _eval_winning_streak(active_matches, "total"),
-            _eval_winning_streak(active_matches, "box"),
-            _eval_winning_streak(active_matches, "hf"),
-            _eval_unbeaten_streak(active_matches, "total"),
-            _eval_unbeaten_streak(active_matches, "box"),
-            _eval_unbeaten_streak(active_matches, "hf"),
+            _eval_winning_streak(streak_matches, "total"),
+            _eval_winning_streak(streak_matches, "box"),
+            _eval_winning_streak(streak_matches, "hf"),
+            _eval_unbeaten_streak(streak_matches, "total"),
+            _eval_unbeaten_streak(streak_matches, "box"),
+            _eval_unbeaten_streak(streak_matches, "hf"),
             _eval_iron_man(active_matches, active_global_matches),
             _eval_underdog_hero(active_matches),
             _eval_weisse_wand(active_matches),

@@ -664,6 +664,7 @@ TRANSLATIONS_DE = {
     "match_center.tournament_prob_title": "Dein Turnier-Tipp (Sieg-Wahrscheinlichkeit, Summe = 100%)",
     "match_center.detailed_input_toggle": "Detaillierte Eingabe (%)",
     "match_center.pin_team_title": "Team-Prozentwert festsetzen, damit nur die anderen Teams verschoben werden",
+    "match_center.is_tournament_label": "Turnier-Spiel (0,5× Statistik & Glicko-Gewicht)",
     "match_center.place_label": "Platz",
     "match_center.save_bet_btn": "Tipp speichern",
     "match_center.tournament_prefill_label": "In Spielformular laden:",

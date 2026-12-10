@@ -173,7 +173,7 @@ def _write_match_file(connection, match_id, match_date, pitch, team_a_ids, team_
         ])
 
 
-def add_match(connection, match_date, pitch, team_a_ids, team_b_ids, goals_a, goals_b, players_a_count=None, players_b_count=None, match_id=None):
+def add_match(connection, match_date, pitch, team_a_ids, team_b_ids, goals_a, goals_b, players_a_count=None, players_b_count=None, match_id=None, is_tournament=False):
     """Persist a match through the canonical pipeline: matches file first, then SQLite."""
     match_id = match_id or next_match_id(connection, match_date)
     if match_exists(connection, match_id):
@@ -190,7 +190,7 @@ def add_match(connection, match_date, pitch, team_a_ids, team_b_ids, goals_a, go
 
     connection.execute("BEGIN")
     try:
-        create_match(connection, match_id, match_date, pitch, players_a_count, players_b_count, goals_a, goals_b)
+        create_match(connection, match_id, match_date, pitch, players_a_count, players_b_count, goals_a, goals_b, is_tournament=is_tournament)
         for player_id in team_a_ids:
             add_match_player(connection, match_id, player_id, "a")
         for player_id in team_b_ids:
