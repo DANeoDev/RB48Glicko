@@ -648,6 +648,7 @@ TRANSLATIONS_EN = {
     "match_center.detailed_input_toggle": "Detailed input (%)",
     "match_center.pin_team_title": "Pin this team's percentage so only the remaining teams adjust",
     "match_center.is_tournament_label": "Tournament match (0.5× stats & Glicko weight)",
+    "match_center.enter_locked_results_btn": "Enter results",
     "match_center.place_label": "Place",
     "match_center.save_bet_btn": "Save bet",
     "match_center.tournament_prefill_label": "Load into Match Entry:",

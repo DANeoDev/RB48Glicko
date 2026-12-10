@@ -1183,6 +1183,7 @@
                         external_b: m.external_b || 0,
                         goals_a: m.goals_a,
                         goals_b: m.goals_b,
+                        is_tournament: !!m.is_tournament,
                     }))
                 };
 
@@ -1299,6 +1300,59 @@
         const openBatchBtn = document.getElementById('btn-open-batch-modal');
         openBatchBtn?.addEventListener('click', handleOpenBatch);
         matchForm.addEventListener('submit', handleOpenBatch);
+
+        window.setMatchFormTeams = function(teamAIds, teamBIds, opts) {
+            opts = opts || {};
+            if (opts.date) {
+                const dateEl = document.getElementById('match-date');
+                if (dateEl) dateEl.value = opts.date;
+            }
+            if (opts.pitch) {
+                const pitchEl = document.getElementById('pitch');
+                if (pitchEl) pitchEl.value = opts.pitch;
+            }
+            if (opts.is_tournament !== undefined) {
+                const tournEl = document.getElementById('match-is-tournament');
+                if (tournEl) tournEl.checked = !!opts.is_tournament;
+            }
+            [['a', teamAIds || []], ['b', teamBIds || []]].forEach(([side, pids]) => {
+                const list = document.getElementById(`list-${side}`);
+                if (!list) return;
+                list.innerHTML = '';
+                setExternalCount(side, 0);
+                pids.forEach(pid => addTeamPlayer(side, parseInt(pid, 10)));
+                updateCount(side);
+            });
+        };
+
+        window.openBatchModalWithMatches = function(matchesList, opts) {
+            opts = opts || {};
+            if (!Array.isArray(matchesList) || matchesList.length === 0) return;
+            const dateInput = document.getElementById('match-date');
+            currentBatchDate = opts.date || dateInput?.value || new Date().toISOString().slice(0, 10);
+            if (dateInput && opts.date) dateInput.value = opts.date;
+            if (batchDateBadge) {
+                batchDateBadge.textContent = currentBatchDate;
+            }
+            if (batchError) {
+                batchError.style.display = 'none';
+                batchError.textContent = '';
+            }
+            currentBatchMatches = matchesList.map(m => ({
+                pitch: m.pitch || 'box',
+                team_a: (m.team_a || []).map(p => parseInt(p, 10)),
+                team_b: (m.team_b || []).map(p => parseInt(p, 10)),
+                external_a: m.external_a || 0,
+                external_b: m.external_b || 0,
+                goals_a: m.goals_a !== undefined ? m.goals_a : 0,
+                goals_b: m.goals_b !== undefined ? m.goals_b : 0,
+                is_tournament: !!m.is_tournament,
+            }));
+            renderBatchModal();
+            if (batchModal) {
+                batchModal.style.display = 'flex';
+            }
+        };
     }
 
 

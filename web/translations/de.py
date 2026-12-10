@@ -665,6 +665,7 @@ TRANSLATIONS_DE = {
     "match_center.detailed_input_toggle": "Detaillierte Eingabe (%)",
     "match_center.pin_team_title": "Team-Prozentwert festsetzen, damit nur die anderen Teams verschoben werden",
     "match_center.is_tournament_label": "Turnier-Spiel (0,5× Statistik & Glicko-Gewicht)",
+    "match_center.enter_locked_results_btn": "Ergebnisse eintragen",
     "match_center.place_label": "Platz",
     "match_center.save_bet_btn": "Tipp speichern",
     "match_center.tournament_prefill_label": "In Spielformular laden:",

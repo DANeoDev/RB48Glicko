@@ -46,6 +46,15 @@
                 🔮 {{ t('nostradamus.short_link', 'Nostradamus') }}
             </a>
             {% if has_tier('admin') %}
+            <button
+                type="button"
+                class="primary"
+                id="btn-enter-locked-results"
+                onclick="window.openBatchModalFromLockedLineup && window.openBatchModalFromLockedLineup()"
+                style="padding: 6px 13px; font-size: 12.5px; font-weight: 700; cursor: pointer;"
+            >
+                ⚽ {{ t('match_center.enter_locked_results_btn', 'Ergebnisse eintragen') }}
+            </button>
             <form method="post" style="margin: 0;">
                 <input type="hidden" name="action" value="unlock_lineup">
                 <input type="hidden" name="lineup_id" value="{{ locked_lineup.id }}">
@@ -539,27 +548,46 @@
     window.prefillMatchFormFromLockedTeams = function(idxA, idxB) {
         var teams = lineupData.teams || [];
         if (!teams[idxA] || !teams[idxB]) return;
-        var playersMap = window.matchCenterPlayers || {};
-        if (typeof window.populateMatchFormTeams === 'function') {
-            window.populateMatchFormTeams(teams[idxA].players, teams[idxB].players, playersMap);
-        } else {
-            ['a', 'b'].forEach(function(side, sIdx) {
-                var pids = sIdx === 0 ? teams[idxA].players : teams[idxB].players;
-                var listEl = document.getElementById('team-' + side + '-list');
-                if (listEl) {
-                    listEl.innerHTML = '';
-                    pids.forEach(function(pid) {
-                        var input = document.createElement('input');
-                        input.type = 'hidden';
-                        input.name = 'team_' + side;
-                        input.value = String(pid);
-                        listEl.appendChild(input);
-                    });
-                }
+        if (typeof window.setMatchFormTeams === 'function') {
+            window.setMatchFormTeams(teams[idxA].players, teams[idxB].players, {
+                date: lineupData.match_date,
+                pitch: lineupData.pitch,
+                is_tournament: numTeams >= 3
             });
         }
-        var formCard = document.getElementById('match-entry-card') || document.querySelector('form[data-match-form]');
+        var formCard = document.getElementById('enter-match') || document.getElementById('match-form');
         if (formCard) formCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    window.openBatchModalFromLockedLineup = function() {
+        var teams = lineupData.teams || [];
+        if (teams.length < 2) return;
+        var isTourn = numTeams >= 3;
+        var matchesList = [];
+        for (var i = 0; i < teams.length; i++) {
+            for (var j = i + 1; j < teams.length; j++) {
+                matchesList.push({
+                    pitch: lineupData.pitch || 'box',
+                    team_a: teams[i].players || [],
+                    team_b: teams[j].players || [],
+                    external_a: 0,
+                    external_b: 0,
+                    goals_a: 0,
+                    goals_b: 0,
+                    is_tournament: isTourn
+                });
+            }
+        }
+        if (typeof window.setMatchFormTeams === 'function') {
+            window.setMatchFormTeams(teams[0].players, teams[1].players, {
+                date: lineupData.match_date,
+                pitch: lineupData.pitch,
+                is_tournament: isTourn
+            });
+        }
+        if (typeof window.openBatchModalWithMatches === 'function') {
+            window.openBatchModalWithMatches(matchesList, { date: lineupData.match_date });
+        }
     };
 
     if (betForm) {
