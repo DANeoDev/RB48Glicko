@@ -524,10 +524,7 @@
             <span>🥉 3. Platz = <strong>2 Pkt</strong></span>
         </div>
 
-        <div id="mvp-vote-status-msg" style="display: none;" class="mvp-status-notice"></div>
-        <div id="mvp-vote-error" style="display: none;" class="mvp-error-notice"></div>
-
-        <form id="mvp-vote-form">
+        <form id="mvp-vote-form" novalidate>
             <input type="hidden" id="mvp-target-match-id" value="">
             <div class="mvp-ranked-slots" id="mvp-slots-container">
                 <!-- Ranked slot 1 (Gold / Required) -->
@@ -564,11 +561,14 @@
                 </div>
             </div>
 
+            <div id="mvp-vote-status-msg" style="display: none;" class="mvp-status-notice"></div>
+            <div id="mvp-vote-error" style="display: none;" class="mvp-error-notice"></div>
+
             <div class="mvp-modal-footer">
                 <span class="mvp-anonymous-tag">🔒 {{ t('matches.mvp_anonymous_tag', 'Anonyme Stimmabgabe') }}</span>
                 <div class="modal-actions" style="display: flex; gap: 10px; align-items: center;">
                     <button type="button" class="secondary" id="btn-cancel-mvp">{{ t('common.cancel', 'Abbrechen') }}</button>
-                    <button type="submit" class="primary" id="btn-submit-mvp" style="background: linear-gradient(135deg, #dfc289, #ffd700); color: #161818; font-weight: bold; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer;">
+                    <button type="submit" class="primary" id="btn-submit-mvp" style="background: linear-gradient(135deg, #dfc289, #ffd700); color: #161818; font-weight: bold; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; touch-action: manipulation;">
                         ⭐ {{ t('matches.mvp_submit_btn', 'Stimmen abgeben') }}
                     </button>
                 </div>
@@ -1086,106 +1086,127 @@
 
     window.openMvpVoteModal = openModal;
 
-    if (form) {
-        form.addEventListener('submit', async (e) => {
-            e.preventDefault();
-            const v1 = slot1?.value?.trim();
-            const v2 = slot2?.value?.trim();
-            const v3 = slot3?.value?.trim();
+    let isSubmittingVote = false;
 
-            if (!v1) {
-                if (errorMsg) {
-                    errorMsg.textContent = '{{ t('matches.mvp_select_required', 'Bitte wähle mindestens einen Spieler für die 1. Stimme (Gold) aus.') }}';
-                    errorMsg.style.display = 'block';
+    async function handleMvpVoteSubmit(e) {
+        if (e && e.preventDefault) e.preventDefault();
+        if (isSubmittingVote) return;
+
+        const v1 = slot1?.value?.trim();
+        const v2 = slot2?.value?.trim();
+        const v3 = slot3?.value?.trim();
+
+        if (!v1) {
+            if (errorMsg) {
+                errorMsg.textContent = '{{ t('matches.mvp_select_required', 'Bitte wähle mindestens einen Spieler für die 1. Stimme (Gold) aus.') }}';
+                errorMsg.style.display = 'block';
+                errorMsg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            return;
+        }
+
+        const rawVotes = [v1, v2, v3].filter(Boolean);
+        const votedPlayerIds = rawVotes.map(v => parseInt(v, 10)).filter(v => !isNaN(v) && v > 0);
+
+        if (votedPlayerIds.length === 0) {
+            if (errorMsg) {
+                errorMsg.textContent = '{{ t('matches.mvp_select_required', 'Bitte wähle mindestens einen Spieler aus.') }}';
+                errorMsg.style.display = 'block';
+                errorMsg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            return;
+        }
+
+        if (new Set(votedPlayerIds).size !== votedPlayerIds.length) {
+            if (errorMsg) {
+                errorMsg.textContent = '{{ t('matches.duplicate_vote_warning', 'Die Stimmen müssen an verschiedene Spieler vergeben werden.') }}';
+                errorMsg.style.display = 'block';
+                errorMsg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+            return;
+        }
+
+        const matchId = currentMatchId || targetMatchIdInput.value;
+        if (!matchId) return;
+
+        isSubmittingVote = true;
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = '{{ t('matches.mvp_submitting', 'Wird gespeichert...') }}';
+        }
+        if (errorMsg) errorMsg.style.display = 'none';
+
+        try {
+            const resp = await fetch(`/api/matches/${encodeURIComponent(matchId)}/mvp-vote`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: JSON.stringify({ voted_player_ids: votedPlayerIds })
+            });
+
+            const result = await resp.json();
+            if (resp.ok && result.success) {
+                if (statusMsg) {
+                    statusMsg.textContent = result.message || '{{ t('matches.mvp_vote_success', 'Deine Stimmen wurden erfolgreich gespeichert!') }}';
+                    statusMsg.style.display = 'block';
                 }
-                return;
-            }
 
-            const rawVotes = [v1, v2, v3].filter(Boolean);
-            const votedPlayerIds = rawVotes.map(v => parseInt(v, 10)).filter(v => !isNaN(v) && v > 0);
-
-            if (votedPlayerIds.length === 0) {
-                if (errorMsg) {
-                    errorMsg.textContent = '{{ t('matches.mvp_select_required', 'Bitte wähle mindestens einen Spieler aus.') }}';
-                    errorMsg.style.display = 'block';
-                }
-                return;
-            }
-
-            if (new Set(votedPlayerIds).size !== votedPlayerIds.length) {
-                if (errorMsg) {
-                    errorMsg.textContent = '{{ t('matches.duplicate_vote_warning', 'Die Stimmen müssen an verschiedene Spieler vergeben werden.') }}';
-                    errorMsg.style.display = 'block';
-                }
-                return;
-            }
-
-            const matchId = currentMatchId || targetMatchIdInput.value;
-            if (!matchId) return;
-
-            if (submitBtn) {
-                submitBtn.disabled = true;
-                submitBtn.textContent = '{{ t('matches.mvp_submitting', 'Wird gespeichert...') }}';
-            }
-            if (errorMsg) errorMsg.style.display = 'none';
-
-            try {
-                const resp = await fetch(`/api/matches/${encodeURIComponent(matchId)}/mvp-vote`, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Requested-With': 'XMLHttpRequest'
-                    },
-                    body: JSON.stringify({ voted_player_ids: votedPlayerIds })
+                // Update UI on match cards (all games of this Box evening or single match) without page reload
+                const affectedMatchIds = (result.box_matches && result.box_matches.length > 0) ? result.box_matches : [matchId];
+                const votedBadge = result.is_box_session ? '⭐ {{ t('matches.box_mvp_voted_badge', 'Box-MVP gewählt') }}' : '⭐ {{ t('matches.mvp_voted_badge', 'MVP gewählt') }}';
+                affectedMatchIds.forEach(mId => {
+                    const matchCard = document.querySelector(`.match[data-match-id="${mId}"]`);
+                    if (matchCard) {
+                        matchCard.setAttribute('data-user-voted', 'true');
+                        const btn = matchCard.querySelector('.match-mvp-btn');
+                        if (btn) {
+                            btn.classList.remove('pulse');
+                            btn.classList.add('voted');
+                            btn.innerHTML = votedBadge;
+                        }
+                        const banner = matchCard.querySelector('.match-mvp-banner');
+                        if (banner) {
+                            banner.innerHTML = '<span>⭐ {{ t('matches.mvp_banner_voted_short', 'Du hast für den MVP gestimmt. Klicke hier, um deine Wahl zu ändern.') }}</span>';
+                        }
+                    }
                 });
 
-                const result = await resp.json();
-                if (resp.ok && result.success) {
-                    if (statusMsg) {
-                        statusMsg.textContent = result.message || '{{ t('matches.mvp_vote_success', 'Deine Stimmen wurden erfolgreich gespeichert!') }}';
-                        statusMsg.style.display = 'block';
-                    }
-
-                    // Update UI on match cards (all games of this Box evening or single match) without page reload
-                    const affectedMatchIds = (result.box_matches && result.box_matches.length > 0) ? result.box_matches : [matchId];
-                    const votedBadge = result.is_box_session ? '⭐ {{ t('matches.box_mvp_voted_badge', 'Box-MVP gewählt') }}' : '⭐ {{ t('matches.mvp_voted_badge', 'MVP gewählt') }}';
-                    affectedMatchIds.forEach(mId => {
-                        const matchCard = document.querySelector(`.match[data-match-id="${mId}"]`);
-                        if (matchCard) {
-                            matchCard.setAttribute('data-user-voted', 'true');
-                            const btn = matchCard.querySelector('.match-mvp-btn');
-                            if (btn) {
-                                btn.classList.remove('pulse');
-                                btn.classList.add('voted');
-                                btn.innerHTML = votedBadge;
-                            }
-                            const banner = matchCard.querySelector('.match-mvp-banner');
-                            if (banner) {
-                                banner.innerHTML = '<span>⭐ {{ t('matches.mvp_banner_voted_short', 'Du hast für den MVP gestimmt. Klicke hier, um deine Wahl zu ändern.') }}</span>';
-                            }
-                        }
-                    });
-
-                    setTimeout(() => {
-                        closeModal();
-                    }, 1200);
-                } else {
-                    if (errorMsg) {
-                        errorMsg.textContent = result.error || 'Fehler beim Speichern der Stimmen.';
-                        errorMsg.style.display = 'block';
-                    }
-                }
-            } catch (err) {
-                console.error('MVP vote submission error:', err);
+                setTimeout(() => {
+                    closeModal();
+                }, 1200);
+            } else {
                 if (errorMsg) {
-                    errorMsg.textContent = 'Netzwerkfehler beim Übertragen der Stimmen.';
+                    errorMsg.textContent = result.error || 'Fehler beim Speichern der Stimmen.';
                     errorMsg.style.display = 'block';
+                    errorMsg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
                 }
-            } finally {
-                if (submitBtn) {
-                    submitBtn.disabled = false;
-                    submitBtn.textContent = '⭐ {{ t('matches.mvp_submit_btn', 'Stimmen abgeben') }}';
-                }
+            }
+        } catch (err) {
+            console.error('MVP vote submission error:', err);
+            if (errorMsg) {
+                errorMsg.textContent = 'Netzwerkfehler beim Übertragen der Stimmen.';
+                errorMsg.style.display = 'block';
+                errorMsg.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }
+        } finally {
+            isSubmittingVote = false;
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = '⭐ {{ t('matches.mvp_submit_btn', 'Stimmen abgeben') }}';
+            }
+        }
+    }
+
+    if (form) {
+        form.addEventListener('submit', handleMvpVoteSubmit);
+    }
+    if (submitBtn) {
+        submitBtn.addEventListener('click', (e) => {
+            if (!isSubmittingVote) {
+                handleMvpVoteSubmit(e);
             }
         });
     }
