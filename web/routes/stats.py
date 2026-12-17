@@ -137,6 +137,37 @@ def stats():
     elif not has_tier(Tier.WEBMASTER) and opted_out_player_ids:
         leaderboard.sort(key=lambda p: (p["player_id"] in opted_out_player_ids, -p["total"]["conservative"]))
 
+    can_see_glicko = has_tier(Tier.GLICKO_USER) and not user_has_opt_out
+    is_webmaster = has_tier(Tier.WEBMASTER)
+    raw_sliding = cached.get("sliding_windows", {})
+    sliding_windows_safe = {}
+    for w_key, p_map in raw_sliding.items():
+        w_out = {}
+        for pid, rtypes_map in p_map.items():
+            is_glicko_opted_out = (pid in opted_out_player_ids) and not is_webmaster
+            is_s_opted_out = pid in stats_opted_out_player_ids
+            p_out = {}
+            for rtype, vals in rtypes_map.items():
+                entry = {
+                    "games": vals.get("games", 0),
+                    "wins": 0 if is_s_opted_out else vals.get("wins", 0),
+                    "draws": 0 if is_s_opted_out else vals.get("draws", 0),
+                    "losses": 0 if is_s_opted_out else vals.get("losses", 0),
+                    "win_percent": 0.0 if is_s_opted_out else vals.get("win_percent", 0.0),
+                }
+                if can_see_glicko and "rating" in vals:
+                    if is_glicko_opted_out:
+                        entry["rating"] = 0
+                        entry["rd"] = 999
+                        entry["conservative"] = 0
+                    else:
+                        entry["rating"] = vals["rating"]
+                        entry["rd"] = vals["rd"]
+                        entry["conservative"] = vals["conservative"]
+                p_out[rtype] = entry
+            w_out[str(pid)] = p_out
+        sliding_windows_safe[w_key] = w_out
+
     return render_template(
         "stats.html",
         leaderboard=leaderboard,
@@ -145,6 +176,7 @@ def stats():
         opted_out_player_ids=opted_out_player_ids,
         stats_opted_out_player_ids=stats_opted_out_player_ids,
         historical_snapshots=historical_snapshots,
+        sliding_windows=sliding_windows_safe,
     )
 
 

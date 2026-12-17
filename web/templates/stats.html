@@ -595,6 +595,23 @@ details.strk-loss-card[open] .strk-loss-chevron {
             <label for="game-filter" title="{{ t('stats.filter_title', 'Only players with at least this many matches in the selected pitch category are shown. Leave empty or use - for no filter.') }}">{{ t('stats.filter', 'Filter') }}</label>
             <input type="text" id="game-filter" value="5" placeholder="-" title="{{ t('stats.filter_title', 'Only players with at least this many matches in the selected pitch category are shown. Leave empty or use - for no filter.') }}">
         </div>
+        {% set show_glicko_windows = has_tier('glicko_user') and not (current_user and current_user.get('glicko_opt_out')) %}
+        <div class="stats-delta-selector stats-window-selector">
+            <label for="window-filter" title="{{ t('stats.window_title', 'Shows statistics (or form rating with 67% soft reset) from each player\'s last X matches.') }}">{{ t('stats.window_label', 'Last Games') }}</label>
+            <select id="window-filter" title="{{ t('stats.window_title', 'Shows statistics (or form rating with 67% soft reset) from each player\'s last X matches.') }}">
+                {% if show_glicko_windows %}
+                    <option value="all" selected>{{ t('stats.window_all', 'All') }}</option>
+                    <option value="25">{{ t('stats.window_last_x', 'Last {n}', n=25) }}</option>
+                    <option value="15">{{ t('stats.window_last_x', 'Last {n}', n=15) }}</option>
+                {% else %}
+                    <option value="15" selected>{{ t('stats.window_last_x', 'Last {n}', n=15) }}</option>
+                    <option value="10">{{ t('stats.window_last_x', 'Last {n}', n=10) }}</option>
+                    <option value="25">{{ t('stats.window_last_x', 'Last {n}', n=25) }}</option>
+                    <option value="50">{{ t('stats.window_last_x', 'Last {n}', n=50) }}</option>
+                    <option value="all">{{ t('stats.window_all', 'All') }}</option>
+                {% endif %}
+            </select>
+        </div>
     </div>
 </div>
 
@@ -737,6 +754,8 @@ const pitchSelectors = document.querySelectorAll(".pitch-selector");
 const columnHeaders = table.querySelectorAll("th[data-column]");
 const gameFilter = document.getElementById("game-filter");
 const deltaModeSelect = document.getElementById("delta-mode-select");
+const windowFilter = document.getElementById("window-filter");
+window.statsSlidingWindows = {{ (sliding_windows or {}) | tojson }};
 const deltaToggleBtn = document.getElementById("delta-toggle-btn");
 
 const isGlickoUser = {{ 'true' if has_tier('glicko_user') else 'false' }};
@@ -746,6 +765,7 @@ let currentPitch = "total";
 let currentSortColumn = isGlickoUser ? "conservative" : "games";
 let currentDeltaMode = "game";
 let deltasVisible = true;
+let currentWindow = windowFilter ? windowFilter.value : "all";
 
 if (userHasOptOut) {
     currentSortColumn = "games";
@@ -861,12 +881,18 @@ function syncDeltaRowAttributesAndCells() {
 }
 
 function updateColumnVisibility() {
-    const isHidden = !deltasVisible || currentDeltaMode === "none";
+    const isHidden = !deltasVisible || currentDeltaMode === "none" || currentWindow !== "all";
     const isGame = currentDeltaMode === "game";
     const isTimeRange = ["month", "quarter", "year"].includes(currentDeltaMode);
 
     if (deltaToggleBtn) {
-        deltaToggleBtn.classList.toggle("active", deltasVisible && currentDeltaMode !== "none");
+        deltaToggleBtn.classList.toggle("active", deltasVisible && currentDeltaMode !== "none" && currentWindow === "all");
+        deltaToggleBtn.disabled = currentWindow !== "all";
+        deltaToggleBtn.style.opacity = currentWindow !== "all" ? "0.5" : "";
+    }
+    if (deltaModeSelect) {
+        deltaModeSelect.disabled = currentWindow !== "all";
+        deltaModeSelect.style.opacity = currentWindow !== "all" ? "0.5" : "";
     }
 
     // Header visibility
@@ -1031,8 +1057,116 @@ function toggleDeltas() {
     updateSelectedSortHeader();
 }
 
+function cacheCareerWindowData() {
+    tbody.querySelectorAll("tr").forEach(row => {
+        if (row._careerWindowData) return;
+        const data = {};
+        ["total", "box", "hf"].forEach(pitch => {
+            data[pitch] = {
+                conservative: row.getAttribute(`data-${pitch}-conservative`),
+                rating: row.getAttribute(`data-${pitch}-rating`),
+                rd: row.getAttribute(`data-${pitch}-rd`),
+                games: row.getAttribute(`data-${pitch}-games`),
+                wins: row.getAttribute(`data-${pitch}-wins`),
+                draws: row.getAttribute(`data-${pitch}-draws`),
+                losses: row.getAttribute(`data-${pitch}-losses`),
+                winPercent: row.getAttribute(`data-${pitch}-win-percent`),
+            };
+        });
+        row._careerWindowData = data;
+    });
+}
+
+function formatWindowStat(val) {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return "0";
+    return Number.isInteger(num) ? String(num) : num.toFixed(1).replace(/\.0$/, "");
+}
+
+function applySlidingWindow(windowKey) {
+    cacheCareerWindowData();
+    currentWindow = windowKey || "all";
+    const windowBuckets = (currentWindow !== "all" && window.statsSlidingWindows)
+        ? (window.statsSlidingWindows[currentWindow] || {})
+        : null;
+
+    tbody.querySelectorAll("tr").forEach(row => {
+        const pid = row.dataset.playerId;
+        const isOptedOut = row.getAttribute("data-opted-out") === "true";
+        const isStatsOptedOut = row.getAttribute("data-stats-opted-out") === "true";
+        const playerWindow = windowBuckets ? windowBuckets[String(pid)] : null;
+
+        ["total", "box", "hf"].forEach(pitch => {
+            const career = row._careerWindowData[pitch];
+            const wData = playerWindow ? playerWindow[pitch] : null;
+            const src = wData || (windowBuckets ? { games: 0, wins: 0, draws: 0, losses: 0, win_percent: 0 } : null);
+
+            const gamesVal = src ? src.games : career.games;
+            const winsVal = isStatsOptedOut ? 0 : (src ? src.wins : career.wins);
+            const drawsVal = isStatsOptedOut ? 0 : (src ? (src.draws || 0) : career.draws);
+            const lossesVal = isStatsOptedOut ? 0 : (src ? src.losses : career.losses);
+            const winPctVal = isStatsOptedOut ? 0 : (src ? src.win_percent : career.winPercent);
+
+            row.setAttribute(`data-${pitch}-games`, gamesVal);
+            row.setAttribute(`data-${pitch}-wins`, winsVal);
+            row.setAttribute(`data-${pitch}-draws`, drawsVal);
+            row.setAttribute(`data-${pitch}-losses`, lossesVal);
+            row.setAttribute(`data-${pitch}-win-percent`, winPctVal);
+
+            let consVal = career.conservative;
+            let ratingVal = career.rating;
+            let rdVal = career.rd;
+            if (isGlickoUser && !isOptedOut && src && src.rating !== undefined) {
+                consVal = src.conservative;
+                ratingVal = src.rating;
+                rdVal = src.rd;
+            }
+            if (isGlickoUser) {
+                row.setAttribute(`data-${pitch}-conservative`, isOptedOut ? 0 : consVal);
+                row.setAttribute(`data-${pitch}-rating`, isOptedOut ? 0 : ratingVal);
+                row.setAttribute(`data-${pitch}-rd`, isOptedOut ? 999 : rdVal);
+            }
+
+            const cells = Array.from(row.querySelectorAll(`td[data-pitch-cell="${pitch}"]:not(.delta-col)`));
+            if (isGlickoUser && cells.length >= 8) {
+                if (!isOptedOut) {
+                    cells[0].textContent = Math.round(Number(consVal));
+                    cells[1].textContent = Math.round(Number(ratingVal));
+                    cells[2].textContent = Number(rdVal).toFixed(1);
+                }
+                cells[3].textContent = formatWindowStat(gamesVal);
+                if (!isStatsOptedOut) {
+                    cells[4].textContent = formatWindowStat(winsVal);
+                    cells[5].textContent = formatWindowStat(drawsVal);
+                    cells[6].textContent = formatWindowStat(lossesVal);
+                    cells[7].textContent = `${Number(winPctVal).toFixed(1)}%`;
+                }
+            } else if (!isGlickoUser && cells.length >= 5) {
+                cells[0].textContent = formatWindowStat(gamesVal);
+                if (!isStatsOptedOut) {
+                    cells[1].textContent = formatWindowStat(winsVal);
+                    cells[2].textContent = formatWindowStat(drawsVal);
+                    cells[3].textContent = formatWindowStat(lossesVal);
+                    cells[4].textContent = `${Number(winPctVal).toFixed(1)}%`;
+                }
+            }
+        });
+    });
+
+    updateColumnVisibility();
+    sortRows(`${currentPitch}-${currentSortColumn}`);
+    updateSelectedSortHeader();
+    applyGameFilter();
+}
+
 // Event Listeners
 gameFilter.addEventListener("input", applyGameFilter);
+
+if (windowFilter) {
+    windowFilter.addEventListener("change", (e) => {
+        applySlidingWindow(e.target.value);
+    });
+}
 
 if (deltaModeSelect) {
     deltaModeSelect.addEventListener("change", (e) => {
@@ -1130,6 +1264,10 @@ window.selectStreakPitch = selectStreakPitch;
 
 // Initial Setup
 syncDeltaRowAttributesAndCells();
+cacheCareerWindowData();
+if (currentWindow !== "all") {
+    applySlidingWindow(currentWindow);
+}
 selectPitch("total");
 
 // Expose helper functions and variables for Time-Scrollbar

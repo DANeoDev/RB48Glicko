@@ -55,6 +55,8 @@ def get_cached_stats_data(connection=None):
             streaks = get_dashboard_streaks(connection)
             historical_snapshots = compute_historical_snapshots(connection)
             calibrated_priors = get_player_calibrated_priors(connection)
+            from scripts.analysis.sliding_window import compute_sliding_window_leaderboard
+            sliding_windows = compute_sliding_window_leaderboard(connection, players)
             leaderboard_base = build_leaderboard(ratings, players, player_stats, deltas=deltas, calibrated_priors=calibrated_priors)
 
             _stats_cache = {
@@ -67,6 +69,7 @@ def get_cached_stats_data(connection=None):
                 "historical_snapshots": historical_snapshots,
                 "leaderboard_base": leaderboard_base,
                 "calibrated_priors": calibrated_priors,
+                "sliding_windows": sliding_windows,
             }
             return _stats_cache
         finally:
