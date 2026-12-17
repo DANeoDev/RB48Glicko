@@ -1193,6 +1193,10 @@ def model_analysis():
     pitch_arg = None if pitch == "total" else (BOX if pitch == "box" else HF)
     is_webmaster = has_tier(Tier.WEBMASTER)
 
+    model_variant = request.args.get("model", "standard").lower()
+    if model_variant not in ("standard", "form15", "form25"):
+        model_variant = "standard"
+
     tab = request.args.get("tab", "global").lower()
     if tab == "player" and not is_webmaster:
         tab = "global"
@@ -1201,12 +1205,20 @@ def model_analysis():
 
     connection = get_connection()
     try:
+        match_ratings_override = None
+        if model_variant == "form15":
+            from web.services.cache import get_cached_sliding_match_ratings
+            match_ratings_override = get_cached_sliding_match_ratings(connection, window=15)
+        elif model_variant == "form25":
+            from web.services.cache import get_cached_sliding_match_ratings
+            match_ratings_override = get_cached_sliding_match_ratings(connection, window=25)
+
         if pitch == "total":
-            analysis = analyze_model(connection, mode=TOTAL)
+            analysis = analyze_model(connection, mode=TOTAL, match_ratings_override=match_ratings_override)
         elif pitch == "box":
-            analysis = analyze_model(connection, mode="pitch", pitch=BOX)
+            analysis = analyze_model(connection, mode="pitch", pitch=BOX, match_ratings_override=match_ratings_override)
         else:
-            analysis = analyze_model(connection, mode="pitch", pitch=HF)
+            analysis = analyze_model(connection, mode="pitch", pitch=HF, match_ratings_override=match_ratings_override)
 
         players_summary = []
         selected_player_id = None
@@ -1222,6 +1234,7 @@ def model_analysis():
                 connection,
                 mode=TOTAL if pitch == "total" else "pitch",
                 pitch=pitch_arg,
+                match_ratings_override=match_ratings_override,
             )
             def _summary_sort_key(p):
                 if sort_by == "balanced":
@@ -1266,6 +1279,7 @@ def model_analysis():
                     selected_player_id,
                     mode=TOTAL if pitch == "total" else "pitch",
                     pitch=pitch_arg,
+                    match_ratings_override=match_ratings_override,
                 )
 
         if tab == "population":
@@ -1275,6 +1289,7 @@ def model_analysis():
                 mode=TOTAL if pitch == "total" else "pitch",
                 pitch=pitch_arg,
                 min_games=min_g,
+                match_ratings_override=match_ratings_override,
             )
 
         return render_template(
@@ -1283,6 +1298,7 @@ def model_analysis():
             mode=mode,
             pitch=pitch,
             tab=tab,
+            model_variant=model_variant,
             sort_by=sort_by,
             is_webmaster=is_webmaster,
             players_summary=players_summary,

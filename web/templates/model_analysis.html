@@ -33,16 +33,26 @@
 <h1>{{ t('model_analysis.title', 'Model Analysis') }}</h1>
 <p class="page-intro">{{ t('model_analysis.intro', 'How well do the pre-match Glicko ratings predict the actual result and the closeness of the resulting game? Only information available before each match is used.') }}</p>
 <div class="analysis-switch">
-<a href="{{ url_for('stats.model_analysis', mode='total') }}" class="analysis-switch-button {% if tab == 'global' and mode=='total' %}active{% endif %}">{{ t('model_analysis.switch_total', 'Total rating') }}</a>
-<a href="{{ url_for('stats.model_analysis', mode='pitch', pitch='box') }}" class="analysis-switch-button {% if tab == 'global' and mode=='pitch' %}active{% endif %}">{{ t('model_analysis.switch_pitch', 'Pitch-specific rating') }}</a>
-<a href="{{ url_for('stats.model_analysis', tab='population', pitch=pitch) }}" class="analysis-switch-button {% if tab == 'population' %}active{% endif %}">{{ t('model_analysis.switch_population', '👥 Player Population Average') }}</a>
-{% if is_webmaster %}<a href="{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=selected_player_id) }}" class="analysis-switch-button {% if tab == 'player' %}active{% endif %}">{{ t('model_analysis.switch_player', '🔒 Player perspective') }}</a>{% endif %}
+<a href="{{ url_for('stats.model_analysis', mode='total', model=model_variant) }}" class="analysis-switch-button {% if tab == 'global' and mode=='total' %}active{% endif %}">{{ t('model_analysis.switch_total', 'Total rating') }}</a>
+<a href="{{ url_for('stats.model_analysis', mode='pitch', pitch='box', model=model_variant) }}" class="analysis-switch-button {% if tab == 'global' and mode=='pitch' %}active{% endif %}">{{ t('model_analysis.switch_pitch', 'Pitch-specific rating') }}</a>
+<a href="{{ url_for('stats.model_analysis', tab='population', pitch=pitch, model=model_variant) }}" class="analysis-switch-button {% if tab == 'population' %}active{% endif %}">{{ t('model_analysis.switch_population', '👥 Player Population Average') }}</a>
+{% if is_webmaster %}<a href="{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=selected_player_id, model=model_variant) }}" class="analysis-switch-button {% if tab == 'player' %}active{% endif %}">{{ t('model_analysis.switch_player', '🔒 Player perspective') }}</a>{% endif %}
 </div>
+<div class="pitch-switch" style="margin-top:-14px;margin-bottom:22px;">
+<a href="{{ url_for('stats.model_analysis', tab=tab, mode=mode, pitch=pitch, player_id=selected_player_id if tab=='player' else None, sort=sort_by if tab=='player' else None, model='standard') }}" class="pitch-switch-button {% if model_variant=='standard' %}active{% endif %}">{{ t('model_analysis.model_standard', 'Standard') }}</a>
+<a href="{{ url_for('stats.model_analysis', tab=tab, mode=mode, pitch=pitch, player_id=selected_player_id if tab=='player' else None, sort=sort_by if tab=='player' else None, model='form15') }}" class="pitch-switch-button {% if model_variant=='form15' %}active{% endif %}">{{ t('model_analysis.model_form15', 'Form 15') }}</a>
+<a href="{{ url_for('stats.model_analysis', tab=tab, mode=mode, pitch=pitch, player_id=selected_player_id if tab=='player' else None, sort=sort_by if tab=='player' else None, model='form25') }}" class="pitch-switch-button {% if model_variant=='form25' %}active{% endif %}">{{ t('model_analysis.model_form25', 'Form 25') }}</a>
+</div>
+{% if model_variant != 'standard' %}
+<div class="analysis-note" style="margin-top:0;margin-bottom:20px;">
+{{ t('model_analysis.form_note', 'Sliding-window form mode ({window} effective games, 67% soft reset, anchored replay against historical match_ratings). All players are included.', window=15 if model_variant=='form15' else 25) }}
+</div>
+{% endif %}
 {% if tab == 'player' and is_webmaster %}
 <div class="pitch-switch">
-<a href="{{ url_for('stats.model_analysis', tab='player', pitch='total', player_id=selected_player_id) }}" class="pitch-switch-button {% if pitch=='total' %}active{% endif %}">TOTAL</a>
-<a href="{{ url_for('stats.model_analysis', tab='player', pitch='box', player_id=selected_player_id) }}" class="pitch-switch-button {% if pitch=='box' %}active{% endif %}">BOX</a>
-<a href="{{ url_for('stats.model_analysis', tab='player', pitch='hf', player_id=selected_player_id) }}" class="pitch-switch-button {% if pitch=='hf' %}active{% endif %}">HF</a>
+<a href="{{ url_for('stats.model_analysis', tab='player', pitch='total', player_id=selected_player_id, model=model_variant) }}" class="pitch-switch-button {% if pitch=='total' %}active{% endif %}">TOTAL</a>
+<a href="{{ url_for('stats.model_analysis', tab='player', pitch='box', player_id=selected_player_id, model=model_variant) }}" class="pitch-switch-button {% if pitch=='box' %}active{% endif %}">BOX</a>
+<a href="{{ url_for('stats.model_analysis', tab='player', pitch='hf', player_id=selected_player_id, model=model_variant) }}" class="pitch-switch-button {% if pitch=='hf' %}active{% endif %}">HF</a>
 </div>
 {% if player_analysis %}
 <section class="analysis-card">
@@ -65,7 +75,7 @@
 <ul class="searchable-dropdown-list" id="player-dropdown-list">
 {% for p in players_summary %}
 <li>
-<a href="{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=p.id) }}" class="player-dropdown-option {% if p.id == selected_player_id %}selected-opt{% endif %}" data-search="{{ p.search_text }}" data-player-id="{{ p.id }}">
+<a href="{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=p.id, model=model_variant) }}" class="player-dropdown-option {% if p.id == selected_player_id %}selected-opt{% endif %}" data-search="{{ p.search_text }}" data-player-id="{{ p.id }}">
 <span>{{ p.name }}</span>
 <span class="player-opt-meta">
 <span>{{ p.games }} Sp.</span>
@@ -220,7 +230,7 @@
 </div>
 <div style="display:flex;align-items:center;gap:8px">
 <label for="overview-sort-select" style="font-size:13px;color:var(--text-muted);font-weight:600">{{ t('model_analysis.sort_label', 'Sort by:') }}</label>
-<select id="overview-sort-select" style="background:var(--bg-surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 12px;font-size:13px;font-weight:600" onchange="location.href='{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=selected_player_id) }}&sort=' + this.value">
+<select id="overview-sort-select" style="background:var(--bg-surface);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:6px 12px;font-size:13px;font-weight:600" onchange="location.href='{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=selected_player_id, model=model_variant) }}&sort=' + this.value">
 <option value="balanced" {% if sort_by=='balanced' %}selected{% endif %}>{{ t('model_analysis.sort_balanced', '⚖️ 50/50 Score (z_50 / Winrate)') }}</option>
 <option value="z_score" {% if sort_by=='z_score' %}selected{% endif %}>{{ t('model_analysis.sort_z_score', 'Total z-score (|z|)') }}</option>
 <option value="net_wins" {% if sort_by=='net_wins' %}selected{% endif %}>{{ t('model_analysis.sort_net_wins', 'Net wins (R)') }}</option>
@@ -247,7 +257,7 @@
 {% for p in players_summary %}
 {% if p.games > 0 %}
 <tr style="{% if p.id == selected_player_id %}background:rgba(128,222,234,0.1);font-weight:600{% endif %}">
-<td><a href="{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=p.id, sort=sort_by) }}" style="color:var(--accent);text-decoration:none;font-weight:600">{{ p.name }}</a></td>
+<td><a href="{{ url_for('stats.model_analysis', tab='player', pitch=pitch, player_id=p.id, sort=sort_by, model=model_variant) }}" style="color:var(--accent);text-decoration:none;font-weight:600">{{ p.name }}</a></td>
 <td>{{ p.games }}</td>
 <td>{% if p.rating is not none %}{{ '%.0f'|format(p.rating) }} <span class="metric-subvalue" style="font-size:12px">?{{ '%.0f'|format(p.rd) }}</span>{% else %}?{% endif %}</td>
 <td>{% if p.balanced_actual_win_rate is not none %}<span class="{% if p.balanced_actual_win_rate > 0.55 %}val-positive{% elif p.balanced_actual_win_rate < 0.45 %}val-negative{% endif %}">{{ '%.1f%%'|format(p.balanced_actual_win_rate*100) }}</span> <span class="metric-subvalue" style="font-size:12px">({{ p.balanced_games }} Sp. · {{ p.balanced_window_label }})</span>{% else %}—{% endif %}</td>
@@ -363,9 +373,9 @@
 </script>
 {% elif tab == 'population' and population_analysis %}
 <div class="pitch-switch">
-<a href="{{ url_for('stats.model_analysis', tab='population', pitch='total') }}" class="pitch-switch-button {% if pitch=='total' %}active{% endif %}">TOTAL</a>
-<a href="{{ url_for('stats.model_analysis', tab='population', pitch='box') }}" class="pitch-switch-button {% if pitch=='box' %}active{% endif %}">BOX</a>
-<a href="{{ url_for('stats.model_analysis', tab='population', pitch='hf') }}" class="pitch-switch-button {% if pitch=='hf' %}active{% endif %}">HF</a>
+<a href="{{ url_for('stats.model_analysis', tab='population', pitch='total', model=model_variant) }}" class="pitch-switch-button {% if pitch=='total' %}active{% endif %}">TOTAL</a>
+<a href="{{ url_for('stats.model_analysis', tab='population', pitch='box', model=model_variant) }}" class="pitch-switch-button {% if pitch=='box' %}active{% endif %}">BOX</a>
+<a href="{{ url_for('stats.model_analysis', tab='population', pitch='hf', model=model_variant) }}" class="pitch-switch-button {% if pitch=='hf' %}active{% endif %}">HF</a>
 </div>
 <section class="analysis-card">
 <h2>{{ t('model_analysis.pop_tab_title', 'Aggregated Player Calibration (Micro-Level)') }} ({{ pitch|upper }})</h2>
@@ -447,7 +457,7 @@
 {% endif %}
 </section>
 {% else %}
-{% if mode=='pitch' %}<div class="pitch-switch"><a href="{{ url_for('stats.model_analysis',mode='pitch',pitch='box') }}" class="pitch-switch-button {% if analysis.pitch=='box' %}active{% endif %}">BOX</a><a href="{{ url_for('stats.model_analysis',mode='pitch',pitch='hf') }}" class="pitch-switch-button {% if analysis.pitch=='hf' %}active{% endif %}">HF</a></div>{% endif %}
+{% if mode=='pitch' %}<div class="pitch-switch"><a href="{{ url_for('stats.model_analysis',mode='pitch',pitch='box',model=model_variant) }}" class="pitch-switch-button {% if analysis.pitch=='box' %}active{% endif %}">BOX</a><a href="{{ url_for('stats.model_analysis',mode='pitch',pitch='hf',model=model_variant) }}" class="pitch-switch-button {% if analysis.pitch=='hf' %}active{% endif %}">HF</a></div>{% endif %}
 <section class="analysis-card">
 <h2>{% if mode=='total' %}{{ t('model_analysis.card_total_title', 'Total rating model') }}{% else %}{{ t('model_analysis.card_pitch_title', '{pitch} rating model', pitch=('BOX' if analysis.pitch=='box' else 'HF')) }}{% endif %}</h2>
 <p class="analysis-description">{% if mode=='total' %}{{ t('model_analysis.desc_total', 'Every match is predicted from the players\' TOTAL ratings immediately before that match. Every match is oriented toward the model\'s predicted favourite, so every prediction above 50% has the same interpretation.') }}{% else %}{{ t('model_analysis.desc_pitch', 'Only {pitch_label} matches are analysed, using the corresponding pitch-specific ratings immediately before each match. Every match is oriented toward the model\'s predicted favourite, so every prediction above 50% has the same interpretation.', pitch_label=(t('model_analysis.box_label', 'Box') if analysis.pitch=='box' else t('model_analysis.hf_label', 'half-field'))) }}{% endif %}</p>

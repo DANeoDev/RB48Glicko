@@ -184,7 +184,7 @@ def _linear_trend(predictions, value_key="actual", points=50, min_val=0.0, max_v
 _lowess = _linear_trend
 
 
-def analyze_model(connection, mode=TOTAL, pitch=None):
+def analyze_model(connection, mode=TOTAL, pitch=None, match_ratings_override=None):
     """Analyse historical match predictions using pre-match rating snapshots."""
     if mode not in (TOTAL, "pitch"):
         raise ValueError("mode must be 'total' or 'pitch'")
@@ -215,7 +215,11 @@ def analyze_model(connection, mode=TOTAL, pitch=None):
             excluded += 1
             continue
 
-        ratings = get_match_ratings(connection, match["match_id"])
+        ratings = (
+            match_ratings_override.get(match["match_id"], {})
+            if match_ratings_override is not None
+            else get_match_ratings(connection, match["match_id"])
+        )
         if any(
             player_id not in ratings or rating_type not in ratings[player_id]
             for player_id in team_a_ids + team_b_ids
@@ -454,7 +458,7 @@ def _team_rating_without_player(player_ids, total_players, ratings, rating_type,
     return _team_rating(remaining_ids, total_players, ratings, rating_type)
 
 
-def analyze_player_perspective(connection, player_id, mode=TOTAL, pitch=None):
+def analyze_player_perspective(connection, player_id, mode=TOTAL, pitch=None, match_ratings_override=None):
     """
     Evaluate model calibration and residuals anchored to a specific player's perspective ('Heads' = Player's team).
     Includes exact 50:50 matches and counterfactual leave-one-out ('Streich-Test') evaluation.
@@ -467,7 +471,11 @@ def analyze_player_perspective(connection, player_id, mode=TOTAL, pitch=None):
     player_id = int(player_id)
     matches = get_matches(connection)
     all_match_players = get_all_match_players(connection)
-    all_match_ratings = get_all_match_ratings(connection)
+    all_match_ratings = (
+        match_ratings_override
+        if match_ratings_override is not None
+        else get_all_match_ratings(connection)
+    )
     players = get_players(connection)
     current_ratings = get_ratings(connection)
 
@@ -718,7 +726,7 @@ def analyze_player_perspective(connection, player_id, mode=TOTAL, pitch=None):
     }
 
 
-def analyze_all_players_summary(connection, mode=TOTAL, pitch=None):
+def analyze_all_players_summary(connection, mode=TOTAL, pitch=None, match_ratings_override=None):
     """
     Compute a single-pass summary of player-perspective calibration residuals and leave-one-out
     log-loss deltas across all players for the Webmaster selector and overview table.
@@ -730,7 +738,11 @@ def analyze_all_players_summary(connection, mode=TOTAL, pitch=None):
 
     matches = get_matches(connection)
     all_match_players = get_all_match_players(connection)
-    all_match_ratings = get_all_match_ratings(connection)
+    all_match_ratings = (
+        match_ratings_override
+        if match_ratings_override is not None
+        else get_all_match_ratings(connection)
+    )
     players = get_players(connection)
     current_ratings = get_ratings(connection)
     rating_key = TOTAL if mode == TOTAL else (pitch or BOX)
@@ -886,7 +898,7 @@ def analyze_all_players_summary(connection, mode=TOTAL, pitch=None):
     return summary
 
 
-def analyze_aggregate_player_calibration(connection, mode=TOTAL, pitch=None, min_games=5):
+def analyze_aggregate_player_calibration(connection, mode=TOTAL, pitch=None, min_games=5, match_ratings_override=None):
     """
     Compute population-level calibration and residual dispersion by aggregating
     all match observations anchored to established players across the full [0.0, 1.0] domain.
@@ -899,9 +911,18 @@ def analyze_aggregate_player_calibration(connection, mode=TOTAL, pitch=None, min
 
     matches = get_matches(connection)
     all_match_players = get_all_match_players(connection)
-    all_match_ratings = get_all_match_ratings(connection)
+    all_match_ratings = (
+        match_ratings_override
+        if match_ratings_override is not None
+        else get_all_match_ratings(connection)
+    )
     players = get_players(connection)
-    summary = analyze_all_players_summary(connection, mode=mode, pitch=pitch)
+    summary = analyze_all_players_summary(
+        connection,
+        mode=mode,
+        pitch=pitch,
+        match_ratings_override=match_ratings_override,
+    )
 
     qualified_pids = {p["id"] for p in summary if p["games"] >= min_games}
     qualified_players_count = len(qualified_pids)

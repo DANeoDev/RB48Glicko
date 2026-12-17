@@ -13,6 +13,7 @@ from scripts.frontend.view_models import build_leaderboard, compute_leaderboard_
 _cache_lock = threading.RLock()
 _stats_cache = None
 _match_history_cache = {}
+_sliding_match_ratings_cache = {}
 _stats_cache_version = 0
 
 
@@ -183,10 +184,34 @@ def get_cached_match_history(rating_type="total", connection=None):
                 connection.close()
 
 
+def get_cached_sliding_match_ratings(connection=None, window=15):
+    """Return cached historical pre-match sliding-window Rating snapshots for `window`."""
+    global _sliding_match_ratings_cache
+    w_key = int(window)
+    with _cache_lock:
+        if w_key in _sliding_match_ratings_cache:
+            return _sliding_match_ratings_cache[w_key]
+
+        close_conn = False
+        if connection is None:
+            connection = get_connection()
+            close_conn = True
+
+        try:
+            from scripts.analysis.sliding_window import compute_historical_sliding_window_match_ratings
+            result = compute_historical_sliding_window_match_ratings(connection, window=w_key)
+            _sliding_match_ratings_cache[w_key] = result
+            return result
+        finally:
+            if close_conn:
+                connection.close()
+
+
 def invalidate_stats_cache():
     """Clear all cached statistics and match history data."""
-    global _stats_cache, _match_history_cache, _stats_cache_version
+    global _stats_cache, _match_history_cache, _sliding_match_ratings_cache, _stats_cache_version
     with _cache_lock:
         _stats_cache = None
         _match_history_cache = {}
+        _sliding_match_ratings_cache = {}
         _stats_cache_version += 1

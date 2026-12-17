@@ -14,7 +14,11 @@ from scripts.accounts.database import (
     mark_email_verified,
     update_user_profile,
 )
-from scripts.analysis.sliding_window import compute_sliding_window_leaderboard
+from scripts.analysis.model_analysis import analyze_model
+from scripts.analysis.sliding_window import (
+    compute_historical_sliding_window_match_ratings,
+    compute_sliding_window_leaderboard,
+)
 from scripts.glicko.glicko2 import DEFAULT_RD, DEFAULT_RATING, DEFAULT_SIGMA
 from web.app import create_app
 
@@ -162,6 +166,46 @@ class SlidingWindowComputationTest(unittest.TestCase):
         self.assertEqual(p1_w15["losses"], 0)
         self.assertEqual(p1_w15["win_percent"], 100.0)
 
+    def test_historical_sliding_window_match_ratings_and_analyze_model(self):
+        conn = _build_in_memory_db()
+        # 18 matches across 17 dates (2 matches on day 18 share pre-session rating)
+        for idx in range(1, 19):
+            date_str = f"2026-04-{min(idx, 17):02d}"
+            mid = f"{date_str}-{1 if idx < 18 else 2}"
+            conn.execute(
+                "INSERT INTO matches (match_id, date, pitch, players_a, players_b, goals_a, goals_b, is_tournament) VALUES (?, ?, 'box', 1, 1, 2, 0, 0)",
+                (mid, date_str),
+            )
+            conn.execute("INSERT INTO match_players VALUES (?, 1, 'a')", (mid,))
+            conn.execute("INSERT INTO match_players VALUES (?, 2, 'b')", (mid,))
+            for rt in ("total", "box"):
+                conn.execute(
+                    "INSERT INTO match_ratings VALUES (?, 1, ?, ?, 120.0, ?)",
+                    (mid, rt, 1500.0 + idx * 5, DEFAULT_SIGMA),
+                )
+                conn.execute(
+                    "INSERT INTO match_ratings VALUES (?, 2, ?, ?, 120.0, ?)",
+                    (mid, rt, 1500.0 - idx * 5, DEFAULT_SIGMA),
+                )
+        conn.commit()
+
+        hist_sw = compute_historical_sliding_window_match_ratings(conn, window=15)
+        self.assertEqual(len(hist_sw), 18)
+        # First match has no prior history -> DEFAULT_RATING
+        self.assertEqual(hist_sw["2026-04-01-1"][1]["total"]["rating"], DEFAULT_RATING)
+        # Same-day matches on 2026-04-17 share identical pre-session rating
+        self.assertEqual(
+            hist_sw["2026-04-17-1"][1]["total"]["rating"],
+            hist_sw["2026-04-17-2"][1]["total"]["rating"],
+        )
+        # After 16 wins, pre-match rating before day 17 is well above DEFAULT_RATING
+        self.assertGreater(hist_sw["2026-04-17-1"][1]["total"]["rating"], DEFAULT_RATING)
+
+        analysis = analyze_model(conn, mode="total", match_ratings_override=hist_sw)
+        # Match 1 has both players at DEFAULT_RATING (exact 50/50 -> excluded from macro favorite view)
+        self.assertEqual(analysis["games"], 17)
+        self.assertEqual(analysis["excluded"], 1)
+
 
 class SlidingWindowRouteTest(unittest.TestCase):
     def setUp(self):
@@ -257,6 +301,23 @@ class SlidingWindowRouteTest(unittest.TestCase):
         for pid_map in sw.get("15", {}).values():
             for pitch_data in pid_map.values():
                 self.assertNotIn("rating", pitch_data)
+
+    def test_model_analysis_form_switcher_routes(self):
+        user = self._create_user(psychology_passed=True, opt_out=0)
+        with self.client.session_transaction() as sess:
+            sess["user_id"] = user["id"]
+
+        resp15 = self.client.get("/model-analysis?model=form15")
+        self.assertEqual(resp15.status_code, 200)
+        html15 = resp15.get_data(as_text=True)
+        self.assertIn("Form 15", html15)
+        self.assertIn("Form 25", html15)
+        self.assertIn("15", html15)
+
+        resp25 = self.client.get("/model-analysis?tab=population&model=form25")
+        self.assertEqual(resp25.status_code, 200)
+        html25 = resp25.get_data(as_text=True)
+        self.assertIn("model=form25", html25)
 
 
 if __name__ == "__main__":
