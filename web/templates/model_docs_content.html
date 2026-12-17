@@ -23,6 +23,7 @@
         <a href="#new-player-entry-certainty-calibration-5-step-prior" class="doc-toc-link"><span>&bull;</span> <span>New Player Entry Certainty Calibration (5-Step Prior)</span></a>
         <a href="#retrospective-prior-recalibration-option-a-surgical-split" class="doc-toc-link"><span>&bull;</span> <span>Retrospective Prior Recalibration (Option A* Surgical Split)</span></a>
         <a href="#order-invariance-proof" class="doc-toc-link"><span>&bull;</span> <span>Order Invariance Proof</span></a>
+        <a href="#sliding-window-form-ratings-last-x-games" class="doc-toc-link"><span>&bull;</span> <span>Sliding-Window Form Ratings (Last X Games)</span></a>
         <a href="#7-empirical-model-validation--diagnostic-methodology" class="doc-toc-link"><span>&bull;</span> <span>Empirical Model Validation & Diagnostic Methodology</span></a>
         <a href="#classical-macro-calibration-favourite-perspective-50100" class="doc-toc-link"><span>&bull;</span> <span>Classical Macro Calibration (Favourite Perspective, 50%?100%)</span></a>
         <a href="#the-matchmaker-dilemma-why-5050-matches-carry-zero-diagnostic-information-in-macro-views" class="doc-toc-link"><span>&bull;</span> <span>The Matchmaker Dilemma (Why 50/50 Matches Carry Zero Diagnostic Information in Macro Views)</span></a>
@@ -402,6 +403,21 @@ rac{3(2.763^2)}{\pi^2}}} \pprox 0.55$$</div>
 <p>Because session updates compute total precision \(I = \\sum w_m I_m\) and total difference \(\\Delta = \\sum w_m \\Delta_m\) by summing over games, addition is commutative:</p>
 <div class="doc-formula-box">$$I_1 + I_2 = I_2 + I_1 \qquad \text{and} \qquad \\Delta_1 + \\Delta_2 = \\Delta_2 + \\Delta_1$$</div>
 <p>Swapping the chronological order of two matches on the same date produces the <strong>identical final rating and RD down to 9 decimal places</strong>.</p>
+<h3 id="sliding-window-form-ratings-last-x-games">Sliding-Window Form Ratings (Last X Games)</h3>
+<p>While the primary leaderboard reflects a player's full career trajectory, the <span class="doc-pill">/stats</span> page also provides a <strong>Last \(X\) Games</strong> sliding-window selector (<span class="doc-pill">All</span>, <span class="doc-pill">Last 25</span>, <span class="doc-pill">Last 15</span> for Glicko-2 users; <span class="doc-pill">Last 15</span> [default], <span class="doc-pill">Last 10</span>, <span class="doc-pill">Last 25</span>, <span class="doc-pill">Last 50</span>, <span class="doc-pill">All</span> for non-Glicko statistics) to capture <strong>current form</strong> independently per pitch track (<span class="doc-pill">TOTAL</span>, <span class="doc-pill">BOX</span>, <span class="doc-pill">HF</span>).</p>
+<p>For a player with career match history \(H\) in a given track and selected window \(X \in \{15, 25\}\):</p>
+<ol>
+<li><strong>Window Selection:</strong> Only the player's most recent chronological matches \(H_{-X:}\) up to a cumulative weight of \(X\) effective games are retained (standard matches count as \(1.0\), tournament matches count as \(0.5\)).</li>
+<li><strong>Soft-Reset Entry Prior (\(\alpha = 0.67\)):</strong> Let \((r_{\mathrm{entry}}, \mathrm{RD}_{\mathrm{entry}}, \sigma_{\mathrm{entry}})\) denote the player's stored historical rating snapshot at the start of the window. If \(|H| > X\) (matches outside the window are "forgotten"), the starting prior is pulled \(67\%\) toward the neutral baseline \((1500, 348)\):</li>
+</ol>
+<div class="doc-formula-box">$$r_{\mathrm{start}} = 1500 + (1 - \alpha)(r_{\mathrm{entry}} - 1500)$$</div>
+<div class="doc-formula-box">$$\mathrm{RD}_{\mathrm{start}} = \min\!\left(348,\; \mathrm{RD}_{\mathrm{entry}} + \alpha(348 - \mathrm{RD}_{\mathrm{entry}})\right)$$</div>
+<p>with \(\alpha = 0.67\) and \(\sigma_{\mathrm{start}} = \sigma_{\mathrm{entry}}\). If \(|H| \le X\), no matches are forgotten and the player starts directly from their actual entry snapshot.</p>
+<ol>
+<li><strong>Anchored Replay:</strong> The \(X\) matches in \(H_{-X:}\) are re-simulated chronologically in same-day session batches using the player's evolving form rating while teammates and opponents retain their recorded historical <span class="doc-pill">match_ratings</span> snapshots for each match. This avoids full-ecosystem re-simulation (\(O(N_{\mathrm{players}} \times X)\)) while accurately measuring how the player performed relative to the actual opposition strength in those recent games.</li>
+<li><strong>Default Ranking by E-Rating (\(r\)) in Form Windows:</strong> While the full-career (<span class="doc-pill">All</span>) leaderboard sorts by Conservative Rating (\(C = r - 3\,\mathrm{RD}\)) to prevent low-sample players from topping the table, sliding-window views (<span class="doc-pill">Last 25</span>, <span class="doc-pill">Last 15</span>) sort by <strong>E-Rating (\(r\))</strong> by default. In short windows, strong unexpected win streaks increase volatility (\(\sigma\)) and thus temporarily inflate \(\mathrm{RD}\) via \(\phi^* = \sqrt{\phi^2 + \sigma'^2}\); sorting by \(C\) would therefore penalize players in top form, whereas the minimum-games filter already guards against tiny sample sizes.</li>
+<li><strong>Privacy & Deltas:</strong> Career interval deltas (\(\Delta\)) are hidden while a sliding window is active, and players with Glicko-2 opt-out or non-Glicko permissions never receive window rating values.</li>
+</ol>
 </section>
 <section id="7-empirical-model-validation-diagnostic-methodology" class="doc-section">
 <h2>7. Empirical Model Validation & Diagnostic Methodology</h2>

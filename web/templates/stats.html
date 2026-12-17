@@ -1094,6 +1094,12 @@ function applySlidingWindow(windowKey) {
         } else if (currentWindow === "all" && currentSortColumn === "wins") {
             currentSortColumn = "games";
         }
+    } else {
+        if (currentWindow !== "all" && currentSortColumn === "conservative") {
+            currentSortColumn = "rating";
+        } else if (currentWindow === "all" && currentSortColumn === "rating") {
+            currentSortColumn = "conservative";
+        }
     }
     const windowBuckets = (currentWindow !== "all" && window.statsSlidingWindows)
         ? (window.statsSlidingWindows[currentWindow] || {})
