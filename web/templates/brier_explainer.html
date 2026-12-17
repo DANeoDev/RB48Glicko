@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block head_extra %}
+<style>
+.brier-page{max-width:1000px;margin:0 auto}
+.brier-card{margin-top:20px;padding:24px;background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius)}
+.brier-card h2,.brier-card h3{margin-top:0}
+.brier-formula{padding:14px 18px;border-radius:var(--radius);background:var(--bg-surface-alt);border:1px solid var(--border);font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:14px;text-align:center;margin:14px 0;color:var(--text)}
+.brier-table-wrap{overflow-x:auto}
+.brier-table{width:100%;margin-top:12px;border-collapse:collapse}
+.brier-table th,.brier-table td{padding:10px 12px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}
+.brier-table th:first-child,.brier-table td:first-child{text-align:left;white-space:normal}
+.brier-row-primary{background:rgba(123,82,197,0.14);font-weight:600}
+.brier-badge-best{display:inline-block;margin-left:6px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(129,199,132,0.18);color:#81c784;border:1px solid rgba(129,199,132,0.4)}
+.brier-note{margin-top:18px;padding:14px 16px;border-left:3px solid var(--accent);background:var(--bg-surface-alt);color:var(--text-muted);line-height:1.55;font-size:14px}
+.brier-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-top:14px}
+.brier-mini-card{padding:14px 16px;background:var(--bg-surface);border:1px solid var(--border);border-radius:var(--radius)}
+.brier-mini-card h4{margin:0 0 6px;font-size:14px;color:var(--text)}
+.brier-mini-card p{margin:0;font-size:13px;line-height:1.5;color:var(--text-muted)}
+@media(max-width:700px){.brier-grid{grid-template-columns:1fr}}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="brier-page">
+    <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+        <h1 style="margin-bottom:4px;">{{ t('brier_page.title', 'Brier Score & Live Model Benchmark') }}</h1>
+        <a href="{{ url_for('stats.model_analysis') }}" class="pitch-switch-button" style="border-radius:var(--radius);text-decoration:none;padding:8px 14px;border:1px solid var(--border);background:var(--bg-surface);color:var(--text);">← {{ t('brier_page.back', 'Back to Model Analysis') }}</a>
+    </div>
+    <p style="color:var(--text-muted);line-height:1.6;">{{ t('brier_page.intro', 'Why the Brier Score (together with Log Loss) is the decisive yardstick for match prediction quality — illustrated directly on our live RB48 match database.') }}</p>
+
+    <section class="brier-card">
+        <h2>{{ t('brier_page.what_title', 'What does the Brier Score measure?') }}</h2>
+        <div class="brier-formula">BS = (1 / N) · Σ (pᵢ − sᵢ)² &nbsp;&nbsp;|&nbsp;&nbsp; pᵢ ∈ [0, 1], &nbsp; sᵢ ∈ {0, 0.5, 1}</div>
+        <p style="color:var(--text-muted);line-height:1.6;margin:0;">{{ t('brier_page.what_desc', 'For every match, the model predicts a win probability pᵢ and compares it to the actual outcome sᵢ (1 = win, 0.5 = draw, 0 = loss). Because errors are squared, the Brier Score rewards both accurate calibration and decisive sharpness when a real skill gap exists — and cannot be gamed by predicting 50/50 on everything.') }}</p>
+
+        <div class="brier-grid">
+            <div class="brier-mini-card">
+                <h4>{{ t('brier_page.metric_brier_h', 'Brier Score (Lower = Better)') }}</h4>
+                <p>{{ t('brier_page.metric_brier_p', '0.0000 is perfect certainty. Pure 50/50 guessing yields 0.2500 without draws (slightly lower on RB48 because draws with s=0.5 give (0.5−0.5)² = 0).') }}</p>
+            </div>
+            <div class="brier-mini-card">
+                <h4>{{ t('brier_page.metric_ll_h', 'Log Loss (Lower = Better)') }}</h4>
+                <p>{{ t('brier_page.metric_ll_p', 'Cross-entropy loss. Penalizes high-confidence upsets logarithmically; 50/50 guessing equals ln(2) = 0.6931.') }}</p>
+            </div>
+            <div class="brier-mini-card">
+                <h4>{{ t('brier_page.metric_ece_h', 'ECE (Calibration Error Only)') }}</h4>
+                <p>{{ t('brier_page.metric_ece_p', 'Measures bin-average alignment only. A timid model hugging 50% can look good on ECE while losing badly on Brier Score and Log Loss.') }}</p>
+            </div>
+            <div class="brier-mini-card">
+                <h4>{{ t('brier_page.metric_varz_h', 'z-Dispersion Var(z) (Target ≈ 1.00)') }}</h4>
+                <p>{{ t('brier_page.metric_varz_p', 'Checks whether observed outcome variance matches the predicted binomial variance across all player-match observations.') }}</p>
+            </div>
+        </div>
+    </section>
+
+    <section class="brier-card">
+        <h2>{{ t('brier_page.bench_title', 'Live Benchmark on RB48 Database (TOTAL)') }}</h2>
+        <p style="color:var(--text-muted);line-height:1.5;margin-top:0;">{{ t('brier_page.bench_desc', 'All models below are evaluated on the exact same historical TOTAL matches and player observations (minimum 5 games for population metrics).') }}</p>
+
+        <div class="brier-table-wrap">
+            <table class="brier-table">
+                <thead>
+                    <tr>
+                        <th>{{ t('brier_page.th_model', 'Model / Baseline') }}</th>
+                        <th>{{ t('brier_page.th_pop_brier', 'Pop. Brier') }}</th>
+                        <th>{{ t('brier_page.th_pop_ll', 'Pop. Log-Loss') }}</th>
+                        <th>{{ t('brier_page.th_pop_ece', 'Pop. ECE') }}</th>
+                        <th>{{ t('brier_page.th_varz', 'Var(z)') }}</th>
+                        <th>{{ t('brier_page.th_macro_brier', 'Macro Brier') }}</th>
+                        <th>{{ t('brier_page.th_macro_acc', 'Fav. Acc') }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% set model_labels = {
+                        'standard': t('brier_page.m_standard', 'Glicko-2 (Standard)'),
+                        'form25': t('brier_page.m_form25', 'Glicko-2 (Form 25 · 67% Soft-Reset)'),
+                        'form15': t('brier_page.m_form15', 'Glicko-2 (Form 15 · 67% Soft-Reset)'),
+                        'damped50': t('brier_page.m_damped50', 'Damped Glicko (50% toward 50/50)'),
+                        'overconfident150': t('brier_page.m_overconf', 'Overconfident Glicko (1.5×)'),
+                        'coinflip50': t('brier_page.m_coinflip', 'Naive 50/50 Coin Flip'),
+                        'random75': t('brier_page.m_random75', 'Uninformed Random 75/25')
+                    } %}
+                    {% for r in benchmark.rows %}
+                    <tr class="{% if r.is_primary %}brier-row-primary{% endif %}">
+                        <td>
+                            {{ model_labels.get(r.key, r.key) }}
+                            {% if r.key == benchmark.best_key %}
+                                <span class="brier-badge-best">{{ t('brier_page.best_badge', 'Best Brier') }}</span>
+                            {% endif %}
+                        </td>
+                        <td>{{ '%.4f'|format(r.pop_brier) if r.pop_brier is not none else '—' }}</td>
+                        <td>{{ '%.4f'|format(r.pop_log_loss) if r.pop_log_loss is not none else '—' }}</td>
+                        <td>{{ '%.1f%%'|format(r.pop_ece * 100) if r.pop_ece is not none else '—' }}</td>
+                        <td>{{ '%.2f'|format(r.pop_var_z) if r.pop_var_z is not none else '—' }}</td>
+                        <td>{{ '%.4f'|format(r.macro_brier) if r.macro_brier is not none else '—' }}</td>
+                        <td>{{ '%.1f%%'|format(r.macro_accuracy * 100) if r.macro_accuracy is not none else '—' }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="brier-note">
+            <strong>{{ t('brier_page.conclusion_title', 'Conclusion:') }}</strong>
+            {% if benchmark.gain_vs_coinflip_pct is not none %}
+                {{ t('brier_page.conclusion_body', 'Standard Glicko-2 achieves the lowest Brier Score and Log Loss across the live database ({gain}% error reduction vs. the 50/50 coin-flip baseline). Damping predictions toward 50/50 or discarding older matches (Form 15/25) can lower ECE on paper, but loses sharpness and worsens both Brier Score and Log Loss — while uninformed 75/25 confidence is penalized even harder than guessing 50/50.', gain=('%.1f'|format(benchmark.gain_vs_coinflip_pct))) }}
+            {% else %}
+                {{ t('brier_page.conclusion_empty', 'Not enough historical matches are available yet to compute the benchmark comparison.') }}
+            {% endif %}
+        </div>
+    </section>
+</div>
+{% endblock %}

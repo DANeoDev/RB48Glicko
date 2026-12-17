@@ -1049,3 +1049,129 @@ def analyze_aggregate_player_calibration(connection, mode=TOTAL, pitch=None, min
         "calibration": baskets,
         "lowess": _linear_trend_full_range(observations, "actual", min_val=0.0, max_val=1.0),
     }
+
+
+def _evaluate_synthetic_model(matches, all_match_players, all_match_ratings, qualified_pids, transform_fn):
+    """Evaluate a deterministic probability-transform baseline on TOTAL matches."""
+    macro_obs = []
+    pop_obs = []
+    z_vals = []
+
+    for match in matches.values():
+        mid = match["match_id"]
+        mp_list = all_match_players.get(mid, [])
+        team_a_ids = [p["player_id"] for p in mp_list if p["team"] == "a"]
+        team_b_ids = [p["player_id"] for p in mp_list if p["team"] == "b"]
+        if not team_a_ids or not team_b_ids:
+            continue
+        ratings = all_match_ratings.get(mid, {})
+        if any(pid not in ratings or TOTAL not in ratings[pid] for pid in team_a_ids + team_b_ids):
+            continue
+        team_a = _team_rating(team_a_ids, match["players_a"], ratings, TOTAL)
+        team_b = _team_rating(team_b_ids, match["players_b"], ratings, TOTAL)
+        if team_a is None or team_b is None:
+            continue
+
+        raw_p_a = _expected_score(team_a, team_b)
+        p_a = min(0.9999, max(0.0001, transform_fn(mid, raw_p_a)))
+        actual_a = _actual_score(match)
+        fav_p = p_a if p_a >= 0.5 else (1.0 - p_a)
+        fav_actual = actual_a if p_a >= 0.5 else (1.0 - actual_a)
+        fav_diff = (match["goals_a"] - match["goals_b"]) if p_a >= 0.5 else (match["goals_b"] - match["goals_a"])
+        macro_obs.append({"prediction": fav_p, "actual": fav_actual, "goal_diff": fav_diff})
+
+        for pid in team_a_ids + team_b_ids:
+            if pid not in qualified_pids:
+                continue
+            is_a = pid in team_a_ids
+            p_pred = p_a if is_a else (1.0 - p_a)
+            p_act = actual_a if is_a else (1.0 - actual_a)
+            p_diff = (match["goals_a"] - match["goals_b"]) if is_a else (match["goals_b"] - match["goals_a"])
+            pop_obs.append({"prediction": p_pred, "actual": p_act, "goal_diff": p_diff})
+            denom = p_pred * (1.0 - p_pred)
+            if denom > 1e-6:
+                z_vals.append((p_act - p_pred) / math.sqrt(denom))
+
+    m_n = len(macro_obs)
+    m_dec = [o for o in macro_obs if o["actual"] in (0.0, 1.0)]
+    m_baskets = _calibration_baskets(macro_obs) if m_n else []
+    p_n = len(pop_obs)
+    p_baskets = _player_calibration_baskets(pop_obs, max_baskets=10) if p_n else []
+    var_z = (sum((z - (sum(z_vals) / len(z_vals))) ** 2 for z in z_vals) / len(z_vals)) if len(z_vals) > 1 else None
+
+    return {
+        "macro_games": m_n,
+        "macro_brier": sum((o["prediction"] - o["actual"]) ** 2 for o in macro_obs) / m_n if m_n else None,
+        "macro_log_loss": sum(_log_loss(o["prediction"], o["actual"]) for o in macro_obs) / m_n if m_n else None,
+        "macro_ece": sum(b["count"] * abs(b["predicted"] - b["actual"]) for b in m_baskets) / m_n if m_baskets else None,
+        "macro_accuracy": sum(o["actual"] == 1.0 for o in m_dec) / len(m_dec) if m_dec else None,
+        "pop_obs": p_n,
+        "pop_brier": sum((o["prediction"] - o["actual"]) ** 2 for o in pop_obs) / p_n if p_n else None,
+        "pop_log_loss": sum(_log_loss(o["prediction"], o["actual"]) for o in pop_obs) / p_n if p_n else None,
+        "pop_ece": sum(b["count"] * abs(b["predicted"] - b["actual"]) for b in p_baskets) / p_n if p_baskets else None,
+        "pop_var_z": var_z,
+    }
+
+
+def compute_brier_benchmark_suite(connection, sw15=None, sw25=None):
+    """Compare Glicko-2 variants and synthetic reference baselines on TOTAL matches."""
+    import random
+    from scripts.analysis.sliding_window import compute_historical_sliding_window_match_ratings
+
+    if sw15 is None:
+        sw15 = compute_historical_sliding_window_match_ratings(connection, window=15)
+    if sw25 is None:
+        sw25 = compute_historical_sliding_window_match_ratings(connection, window=25)
+
+    rows = []
+    for key, ov in [("standard", None), ("form25", sw25), ("form15", sw15)]:
+        m = analyze_model(connection, mode=TOTAL, match_ratings_override=ov)
+        p = analyze_aggregate_player_calibration(connection, mode=TOTAL, min_games=5, match_ratings_override=ov)
+        rows.append({
+            "key": key,
+            "is_primary": key == "standard",
+            "macro_games": m.get("games", 0),
+            "macro_brier": m.get("brier"),
+            "macro_log_loss": m.get("log_loss"),
+            "macro_ece": m.get("ece"),
+            "macro_accuracy": m.get("accuracy"),
+            "pop_obs": p.get("total_observations", 0),
+            "pop_brier": p.get("brier"),
+            "pop_log_loss": p.get("log_loss"),
+            "pop_ece": p.get("ece"),
+            "pop_var_z": p.get("var_z"),
+        })
+
+    matches = get_matches(connection)
+    all_match_players = get_all_match_players(connection)
+    all_match_ratings = get_all_match_ratings(connection)
+    std_summary = analyze_all_players_summary(connection, mode=TOTAL)
+    qualified_pids = {p["id"] for p in std_summary if p["games"] >= 5}
+
+    rng = random.Random(48)
+    random75_map = {mid: (0.75 if rng.random() < 0.5 else 0.25) for mid in sorted(matches.keys())}
+
+    baselines = [
+        ("damped50", lambda mid, p: 0.5 + 0.5 * (p - 0.5)),
+        ("overconfident150", lambda mid, p: min(0.99, max(0.01, 0.5 + 1.5 * (p - 0.5)))),
+        ("coinflip50", lambda mid, p: 0.5),
+        ("random75", lambda mid, p: random75_map[mid]),
+    ]
+    for key, fn in baselines:
+        metrics = _evaluate_synthetic_model(matches, all_match_players, all_match_ratings, qualified_pids, fn)
+        metrics["key"] = key
+        metrics["is_primary"] = False
+        rows.append(metrics)
+
+    std_row = next((r for r in rows if r["key"] == "standard"), None)
+    coin_row = next((r for r in rows if r["key"] == "coinflip50"), None)
+    best_pop = min((r for r in rows if r["pop_brier"] is not None), key=lambda r: r["pop_brier"], default=None)
+    gain_vs_coin = None
+    if std_row and coin_row and std_row["pop_brier"] is not None and coin_row["pop_brier"]:
+        gain_vs_coin = (coin_row["pop_brier"] - std_row["pop_brier"]) / coin_row["pop_brier"] * 100.0
+
+    return {
+        "rows": rows,
+        "best_key": best_pop["key"] if best_pop else "standard",
+        "gain_vs_coinflip_pct": gain_vs_coin,
+    }

@@ -14,6 +14,7 @@ _cache_lock = threading.RLock()
 _stats_cache = None
 _match_history_cache = {}
 _sliding_match_ratings_cache = {}
+_brier_benchmark_cache = None
 _stats_cache_version = 0
 
 
@@ -207,11 +208,35 @@ def get_cached_sliding_match_ratings(connection=None, window=15):
                 connection.close()
 
 
+def get_cached_brier_benchmark(connection=None):
+    """Return cached Brier Score & model comparison benchmark suite."""
+    global _brier_benchmark_cache
+    with _cache_lock:
+        if _brier_benchmark_cache is not None:
+            return _brier_benchmark_cache
+
+        close_conn = False
+        if connection is None:
+            connection = get_connection()
+            close_conn = True
+
+        try:
+            from scripts.analysis.model_analysis import compute_brier_benchmark_suite
+            sw15 = get_cached_sliding_match_ratings(connection, window=15)
+            sw25 = get_cached_sliding_match_ratings(connection, window=25)
+            _brier_benchmark_cache = compute_brier_benchmark_suite(connection, sw15=sw15, sw25=sw25)
+            return _brier_benchmark_cache
+        finally:
+            if close_conn:
+                connection.close()
+
+
 def invalidate_stats_cache():
     """Clear all cached statistics and match history data."""
-    global _stats_cache, _match_history_cache, _sliding_match_ratings_cache, _stats_cache_version
+    global _stats_cache, _match_history_cache, _sliding_match_ratings_cache, _brier_benchmark_cache, _stats_cache_version
     with _cache_lock:
         _stats_cache = None
         _match_history_cache = {}
         _sliding_match_ratings_cache = {}
+        _brier_benchmark_cache = None
         _stats_cache_version += 1

@@ -1310,6 +1310,19 @@ def model_analysis():
         connection.close()
 
 
+@stats_bp.route("/brier-explainer")
+@require_tier(Tier.GLICKO_USER)
+def brier_explainer():
+    """Explain the Brier Score and benchmark Glicko-2 variants against baseline models on the live DB."""
+    from web.services.cache import get_cached_brier_benchmark
+    connection = get_connection()
+    try:
+        benchmark = get_cached_brier_benchmark(connection)
+    finally:
+        connection.close()
+    return render_template("brier_explainer.html", benchmark=benchmark)
+
+
 @stats_bp.route("/glickofaq")
 def glicko_explainer():
     return render_template("glickofaq.html")

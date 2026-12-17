@@ -14,7 +14,7 @@ from scripts.accounts.database import (
     mark_email_verified,
     update_user_profile,
 )
-from scripts.analysis.model_analysis import analyze_model
+from scripts.analysis.model_analysis import analyze_model, compute_brier_benchmark_suite
 from scripts.analysis.sliding_window import (
     compute_historical_sliding_window_match_ratings,
     compute_sliding_window_leaderboard,
@@ -318,6 +318,15 @@ class SlidingWindowRouteTest(unittest.TestCase):
         self.assertEqual(resp25.status_code, 200)
         html25 = resp25.get_data(as_text=True)
         self.assertIn("model=form25", html25)
+        self.assertIn("Brier Score", html15)
+        self.assertIn("/brier-explainer", html15)
+
+        resp_brier = self.client.get("/brier-explainer")
+        self.assertEqual(resp_brier.status_code, 200)
+        html_brier = resp_brier.get_data(as_text=True)
+        self.assertIn("Glicko-2 (Standard)", html_brier)
+        self.assertIn("50/50", html_brier)
+        self.assertIn("75/25", html_brier)
 
 
 if __name__ == "__main__":
