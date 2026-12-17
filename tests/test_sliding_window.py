@@ -132,6 +132,36 @@ class SlidingWindowComputationTest(unittest.TestCase):
         self.assertEqual(result["15"][1]["hf"]["wins"], 0.5)
         self.assertEqual(result["15"][1]["hf"]["win_percent"], 100.0)
 
+    def test_window_accumulates_15_effective_games_with_tournaments(self):
+        conn = _build_in_memory_db()
+        players = {1: {}, 2: {}}
+        # 2 older losses (weight 1.0 each), then 13 normal wins (13.0) + 4 tournament wins (0.5 each = 2.0) = 17 rows, 15.0 effective wins
+        for idx in range(1, 16):
+            mid = f"2026-03-{idx:02d}-1"
+            goals_a, goals_b = (0, 2) if idx <= 2 else (2, 0)
+            conn.execute(
+                "INSERT INTO matches (match_id, date, pitch, players_a, players_b, goals_a, goals_b, is_tournament) VALUES (?, ?, 'box', 1, 1, ?, ?, 0)",
+                (mid, f"2026-03-{idx:02d}", goals_a, goals_b),
+            )
+            conn.execute("INSERT INTO match_players VALUES (?, 1, 'a')", (mid,))
+            conn.execute("INSERT INTO match_players VALUES (?, 2, 'b')", (mid,))
+        for t_idx in range(1, 5):
+            mid = f"2026-03-20-{t_idx}"
+            conn.execute(
+                "INSERT INTO matches (match_id, date, pitch, players_a, players_b, goals_a, goals_b, is_tournament) VALUES (?, '2026-03-20', 'box', 1, 1, 2, 0, 1)",
+                (mid,),
+            )
+            conn.execute("INSERT INTO match_players VALUES (?, 1, 'a')", (mid,))
+            conn.execute("INSERT INTO match_players VALUES (?, 2, 'b')", (mid,))
+        conn.commit()
+
+        result = compute_sliding_window_leaderboard(conn, players)
+        p1_w15 = result["15"][1]["total"]
+        self.assertEqual(p1_w15["games"], 15)
+        self.assertEqual(p1_w15["wins"], 15)
+        self.assertEqual(p1_w15["losses"], 0)
+        self.assertEqual(p1_w15["win_percent"], 100.0)
+
 
 class SlidingWindowRouteTest(unittest.TestCase):
     def setUp(self):

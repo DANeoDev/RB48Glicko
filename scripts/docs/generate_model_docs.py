@@ -426,7 +426,7 @@ Swapping the chronological order of two matches on the same date produces the **
 While the primary leaderboard reflects a player's full career trajectory, the `/stats` page also provides a **Last $X$ Games** sliding-window selector (`All`, `Last 25`, `Last 15` for Glicko-2 users; `Last 15` [default], `Last 10`, `Last 25`, `Last 50`, `All` for non-Glicko statistics) to capture **current form** independently per pitch track (`TOTAL`, `BOX`, `HF`).
 
 For a player with career match history $H$ in a given track and selected window $X \\in \\{{15, 25\\}}$:
-1. **Window Selection:** Only the player's last $X$ chronological matches $H_{{-X:}}$ are retained (tournament matches retain their $0.5$ weight).
+1. **Window Selection:** Only the player's most recent chronological matches $H_{{-X:}}$ up to a cumulative weight of $X$ effective games are retained (standard matches count as $1.0$, tournament matches count as $0.5$).
 2. **Soft-Reset Entry Prior ($\\alpha = 0.67$):** Let $(r_{{\\mathrm{{entry}}}}, \\mathrm{{RD}}_{{\\mathrm{{entry}}}}, \\sigma_{{\\mathrm{{entry}}}})$ denote the player's stored historical rating snapshot at the start of the window. If $|H| > X$ (matches outside the window are "forgotten"), the starting prior is pulled $67\\%$ toward the neutral baseline $({DEFAULT_RATING:g}, {DEFAULT_RD:g})$:
 
 $$
@@ -439,7 +439,8 @@ $$
 
    with $\\alpha = 0.67$ and $\\sigma_{{\\mathrm{{start}}}} = \\sigma_{{\\mathrm{{entry}}}}$. If $|H| \\le X$, no matches are forgotten and the player starts directly from their actual entry snapshot.
 3. **Anchored Replay:** The $X$ matches in $H_{{-X:}}$ are re-simulated chronologically in same-day session batches using the player's evolving form rating while teammates and opponents retain their recorded historical `match_ratings` snapshots for each match. This avoids full-ecosystem re-simulation ($O(N_{{\\mathrm{{players}}}} \\times X)$) while accurately measuring how the player performed relative to the actual opposition strength in those recent games.
-4. **Privacy & Deltas:** Career interval deltas ($\\Delta$) are hidden while a sliding window is active, and players with Glicko-2 opt-out or non-Glicko permissions never receive window rating values.
+4. **Default Ranking by E-Rating ($r$) in Form Windows:** While the full-career (`All`) leaderboard sorts by Conservative Rating ($C = r - 3\\,\\mathrm{{RD}}$) to prevent low-sample players from topping the table, sliding-window views (`Last 25`, `Last 15`) sort by **E-Rating ($r$)** by default. In short windows, strong unexpected win streaks increase volatility ($\\sigma$) and thus temporarily inflate $\\mathrm{{RD}}$ via $\\phi^* = \\sqrt{{\\phi^2 + \\sigma'^2}}$; sorting by $C$ would therefore penalize players in top form, whereas the minimum-games filter already guards against tiny sample sizes.
+5. **Privacy & Deltas:** Career interval deltas ($\\Delta$) are hidden while a sliding window is active, and players with Glicko-2 opt-out or non-Glicko permissions never receive window rating values.
 
 ---
 

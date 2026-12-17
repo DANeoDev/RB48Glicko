@@ -92,7 +92,15 @@ def compute_sliding_window_leaderboard(
             p_entry: dict[str, dict] = {}
             for rtype in (TOTAL, BOX, HF):
                 full_list = rtypes_map[rtype]
-                win_list = full_list[-w:]
+                win_list_rev = []
+                acc_weight = 0.0
+                for m in reversed(full_list):
+                    mw = 0.5 if m["is_tournament"] else 1.0
+                    if acc_weight + mw > w + 1e-9:
+                        break
+                    win_list_rev.append(m)
+                    acc_weight += mw
+                win_list = list(reversed(win_list_rev))
                 games = wins = draws = losses = 0.0
                 for m in win_list:
                     weight = 0.5 if m["is_tournament"] else 1.0
@@ -125,7 +133,7 @@ def compute_sliding_window_leaderboard(
                         entry_r = hist_ratings.get(first_mid, {}).get(pid, {}).get(rtype)
                         if entry_r is None:
                             entry_r = Rating(DEFAULT_RATING, DEFAULT_RD, DEFAULT_SIGMA)
-                        if len(full_list) > w:
+                        if len(full_list) > len(win_list):
                             r_start = DEFAULT_RATING + (1.0 - soft_reset_alpha) * (entry_r.rating - DEFAULT_RATING)
                             rd_start = min(DEFAULT_RD, entry_r.rd + soft_reset_alpha * (DEFAULT_RD - entry_r.rd))
                             curr_r = Rating(r_start, rd_start, entry_r.sigma)
