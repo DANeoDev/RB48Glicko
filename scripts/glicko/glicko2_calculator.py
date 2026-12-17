@@ -189,6 +189,18 @@ def group_matches_by_date(matches):
     return sessions
 
 
+def _mids_up_to_threshold(total_games_tuples, prev_games, p_thresh):
+    """Return ordered match_ids from the session bringing cumulative weighted games up to p_thresh."""
+    mids_up = []
+    acc = float(prev_games)
+    for g in total_games_tuples:
+        if acc >= p_thresh - 1e-9:
+            break
+        mids_up.append(g[5])
+        acc += float(g[6])
+    return mids_up
+
+
 def compute_player_thresholds(
     connection=None,
     matches=None,
@@ -228,8 +240,9 @@ def compute_player_thresholds(
         else:
             team_a, team_b = [], []
 
+        w = 0.5 if m.get("is_tournament") else 1.0
         for pid in team_a + team_b:
-            p_total_games.setdefault(pid, set()).add(mid)
+            p_total_games.setdefault(pid, {})[mid] = w
             p_last_date[pid] = max(p_last_date.get(pid, d_str), d_str)
 
     ref_dt = datetime.now().date()
@@ -240,14 +253,14 @@ def compute_player_thresholds(
 
     player_thresh = {}
 
-    for pid, g_set in p_total_games.items():
-        cnt = len(g_set)
-        if cnt >= standard_threshold:
+    for pid, g_weights in p_total_games.items():
+        cnt = sum(g_weights.values())
+        if cnt >= standard_threshold - 1e-9:
             player_thresh[pid] = standard_threshold
         else:
             p_dt = datetime.strptime(p_last_date[pid], "%Y-%m-%d").date()
             if (ref_dt - p_dt).days > inactivity_days:
-                player_thresh[pid] = max(1, cnt)
+                player_thresh[pid] = max(0.5, cnt)
             else:
                 player_thresh[pid] = standard_threshold
 
@@ -410,21 +423,19 @@ def update_session(
 
     # Apply session batch update for all active players
     for player_id, rtypes in player_games.items():
-        session_p_mids = [g[5] for g in rtypes[TOTAL]]
-        num_session_matches = len(session_p_mids)
+        num_session_matches = sum(float(g[6]) for g in rtypes[TOTAL])
 
         if retro_calibrated and calibrated_players and player_id in calibrated_players:
             p_thresh = player_thresholds.get(player_id, CALIBRATION_THRESHOLD) if player_thresholds else CALIBRATION_THRESHOLD
             prev_games = games_played_tracker[player_id] if games_played_tracker is not None else 0
             total_games = prev_games + num_session_matches
 
-            if total_games <= p_thresh:
+            if total_games <= p_thresh + 1e-9:
                 # Option A: Frozen during initial calibration window (1..p_thresh)
                 pass
-            elif prev_games < p_thresh and total_games > p_thresh:
+            elif prev_games < p_thresh - 1e-9 and total_games > p_thresh + 1e-9:
                 # Surgical Split in transition session:
-                needed = p_thresh - prev_games
-                mids_up_to_thresh = set(session_p_mids[:needed])
+                mids_up_to_thresh = set(_mids_up_to_threshold(rtypes[TOTAL], prev_games, p_thresh))
                 for rtype, games in rtypes.items():
                     games_after = [g for g in games if g[5] not in mids_up_to_thresh]
                     if games_after:
@@ -458,7 +469,7 @@ def update_session(
             and calibrated_players is not None
             and player_id in calibrated_players
             and games_played_tracker is not None
-            and games_played_tracker.get(player_id, 0) < p_thresh
+            and games_played_tracker.get(player_id, 0) < p_thresh - 1e-9
         )
         if not is_anchored:
             if player_id not in session_active_players:
@@ -593,16 +604,15 @@ def _run_single_pass1_step(
 
         for pid, rtypes in player_games.items():
             prev_games = games_played[pid]
-            session_p_mids = [g[5] for g in rtypes[TOTAL]]
-            total_games = prev_games + len(session_p_mids)
+            total_games = prev_games + sum(float(g[6]) for g in rtypes[TOTAL])
             p_thresh = player_thresholds.get(pid, CALIBRATION_THRESHOLD)
 
             # 1. Update ratings_discovery for player's own discovery trajectory
-            if prev_games < p_thresh:
-                needed = p_thresh - prev_games
-                mids_up = set(session_p_mids[:needed])
+            if prev_games < p_thresh - 1e-9:
+                mids_up_list = _mids_up_to_threshold(rtypes[TOTAL], prev_games, p_thresh)
+                mids_up = set(mids_up_list)
 
-                for mid in session_p_mids[:needed]:
+                for mid in mids_up_list:
                     for rtype in (TOTAL, BOX, HF):
                         discovery_records.append((
                             pid,
@@ -628,7 +638,7 @@ def _run_single_pass1_step(
                 else:
                     r_hf_thresh = Rating(ratings_discovery[pid][HF].rating, ratings_discovery[pid][HF].rd, ratings_discovery[pid][HF].sigma)
 
-                if total_games >= p_thresh and pid not in new_discovered:
+                if total_games >= p_thresh - 1e-9 and pid not in new_discovered:
                     if current_priors and pid in current_priors:
                         # Damped relaxation update: (1 - alpha) * prior_old + alpha * prior_new
                         d_tot_r = (1.0 - alpha) * current_priors[pid][TOTAL].rating + alpha * r_tot_thresh.rating
@@ -661,11 +671,10 @@ def _run_single_pass1_step(
 
             # 2. Update ratings_world for opponent-facing strength (Option A* Surgical Split)
             if current_priors and pid in current_priors:
-                if total_games <= p_thresh:
+                if total_games <= p_thresh + 1e-9:
                     pass  # Frozen during provisional window
-                elif prev_games < p_thresh and total_games > p_thresh:
-                    needed = p_thresh - prev_games
-                    mids_up = set(session_p_mids[:needed])
+                elif prev_games < p_thresh - 1e-9 and total_games > p_thresh + 1e-9:
+                    mids_up = set(_mids_up_to_threshold(rtypes[TOTAL], prev_games, p_thresh))
                     for rtype, games in rtypes.items():
                         ga = [g for g in games if g[5] not in mids_up]
                         if ga:
@@ -685,7 +694,7 @@ def _run_single_pass1_step(
             is_frozen = (
                 current_priors
                 and pid in current_priors
-                and games_played[pid] < p_thresh
+                and games_played[pid] < p_thresh - 1e-9
             )
             if not is_frozen:
                 if pid not in session_active_players:
