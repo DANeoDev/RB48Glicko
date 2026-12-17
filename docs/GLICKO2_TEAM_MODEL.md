@@ -26,6 +26,7 @@
    - [New Player Entry Certainty Calibration (5-Step Prior)](#new-player-entry-certainty-calibration-5-step-prior)
    - [Retrospective Prior Recalibration (Option A* Surgical Split)](#retrospective-prior-recalibration-option-a-surgical-split)
    - [Order Invariance Proof](#order-invariance-proof)
+   - [Sliding-Window Form Ratings (Last X Games)](#sliding-window-form-ratings-last-x-games)
 7. [Empirical Model Validation & Diagnostic Methodology](#7-empirical-model-validation--diagnostic-methodology)
    - [Classical Macro Calibration (Favourite Perspective, 50%?100%)](#classical-macro-calibration-favourite-perspective-50100)
    - [The Matchmaker Dilemma (Why 50/50 Matches Carry Zero Diagnostic Information in Macro Views)](#the-matchmaker-dilemma-why-5050-matches-carry-zero-diagnostic-information-in-macro-views)
@@ -358,6 +359,27 @@ Because session updates compute total precision \(I = \\sum w_m I_m\) and total 
 $$I_1 + I_2 = I_2 + I_1 \qquad \text{and} \qquad \\Delta_1 + \\Delta_2 = \\Delta_2 + \\Delta_1$$
 
 Swapping the chronological order of two matches on the same date produces the **identical final rating and RD down to 9 decimal places**.
+
+---
+
+### Sliding-Window Form Ratings (Last X Games)
+While the primary leaderboard reflects a player's full career trajectory, the `/stats` page also provides a **Last $X$ Games** sliding-window selector (`All`, `Last 25`, `Last 15` for Glicko-2 users; `Last 15` [default], `Last 10`, `Last 25`, `Last 50`, `All` for non-Glicko statistics) to capture **current form** independently per pitch track (`TOTAL`, `BOX`, `HF`).
+
+For a player with career match history $H$ in a given track and selected window $X \in \{15, 25\}$:
+1. **Window Selection:** Only the player's last $X$ chronological matches $H_{-X:}$ are retained (tournament matches retain their $0.5$ weight).
+2. **Soft-Reset Entry Prior ($\alpha = 0.67$):** Let $(r_{\mathrm{entry}}, \mathrm{RD}_{\mathrm{entry}}, \sigma_{\mathrm{entry}})$ denote the player's stored historical rating snapshot at the start of the window. If $|H| > X$ (matches outside the window are "forgotten"), the starting prior is pulled $67\%$ toward the neutral baseline $(1500, 348)$:
+
+$$
+r_{\mathrm{start}} = 1500 + (1 - \alpha)(r_{\mathrm{entry}} - 1500)
+$$
+
+$$
+\mathrm{RD}_{\mathrm{start}} = \min\!\left(348,\; \mathrm{RD}_{\mathrm{entry}} + \alpha(348 - \mathrm{RD}_{\mathrm{entry}})\right)
+$$
+
+   with $\alpha = 0.67$ and $\sigma_{\mathrm{start}} = \sigma_{\mathrm{entry}}$. If $|H| \le X$, no matches are forgotten and the player starts directly from their actual entry snapshot.
+3. **Anchored Replay:** The $X$ matches in $H_{-X:}$ are re-simulated chronologically in same-day session batches using the player's evolving form rating while teammates and opponents retain their recorded historical `match_ratings` snapshots for each match. This avoids full-ecosystem re-simulation ($O(N_{\mathrm{players}} \times X)$) while accurately measuring how the player performed relative to the actual opposition strength in those recent games.
+4. **Privacy & Deltas:** Career interval deltas ($\Delta$) are hidden while a sliding window is active, and players with Glicko-2 opt-out or non-Glicko permissions never receive window rating values.
 
 ---
 

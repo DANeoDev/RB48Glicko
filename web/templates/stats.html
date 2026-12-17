@@ -762,13 +762,15 @@ const isGlickoUser = {{ 'true' if has_tier('glicko_user') else 'false' }};
 const userHasOptOut = {{ 'true' if (current_user and current_user.get('glicko_opt_out')) else 'false' }};
 window.statsOptedOutPlayerIds = {{ stats_opted_out_player_ids | list | tojson }};
 let currentPitch = "total";
-let currentSortColumn = isGlickoUser ? "conservative" : "games";
+let currentWindow = windowFilter ? windowFilter.value : "all";
+let currentSortColumn = (isGlickoUser && !userHasOptOut)
+    ? "conservative"
+    : (currentWindow !== "all" ? "wins" : "games");
 let currentDeltaMode = "game";
 let deltasVisible = true;
-let currentWindow = windowFilter ? windowFilter.value : "all";
 
 if (userHasOptOut) {
-    currentSortColumn = "games";
+    currentSortColumn = currentWindow !== "all" ? "wins" : "games";
     currentDeltaMode = "none";
     deltasVisible = false;
     if (deltaModeSelect) {
@@ -1086,6 +1088,13 @@ function formatWindowStat(val) {
 function applySlidingWindow(windowKey) {
     cacheCareerWindowData();
     currentWindow = windowKey || "all";
+    if (!isGlickoUser || userHasOptOut) {
+        if (currentWindow !== "all" && currentSortColumn === "games") {
+            currentSortColumn = "wins";
+        } else if (currentWindow === "all" && currentSortColumn === "wins") {
+            currentSortColumn = "games";
+        }
+    }
     const windowBuckets = (currentWindow !== "all" && window.statsSlidingWindows)
         ? (window.statsSlidingWindows[currentWindow] || {})
         : null;
