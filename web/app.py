@@ -1,5 +1,6 @@
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 PROJECT_ROOT = str(Path(__file__).resolve().parents[1])
@@ -42,11 +43,38 @@ def load_env_file():
                         os.environ[key] = value
 
 
+def _resolve_secret_key() -> str | bytes:
+    """Return RB48_SECRET_KEY or a persistent local key stored in data/.secret_key."""
+    env_key = os.environ.get("RB48_SECRET_KEY")
+    if env_key:
+        return env_key
+    key_file = Path(PROJECT_ROOT) / "data" / ".secret_key"
+    try:
+        if key_file.exists():
+            stored = key_file.read_text(encoding="utf-8").strip()
+            if stored:
+                return stored
+        key_file.parent.mkdir(parents=True, exist_ok=True)
+        generated = os.urandom(32).hex()
+        key_file.write_text(generated, encoding="utf-8")
+        try:
+            os.chmod(key_file, 0o600)
+        except OSError:
+            pass
+        return generated
+    except OSError:
+        return os.urandom(32)
+
+
 def create_app():
     load_env_file()
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 32 * 1024 * 1024
-    app.secret_key = os.environ.get("RB48_SECRET_KEY") or os.urandom(32)
+    app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=90)
+    app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.secret_key = _resolve_secret_key()
 
     @app.context_processor
     def inject_template_context():

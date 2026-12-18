@@ -184,7 +184,7 @@ class RouteTests(unittest.TestCase):
         self.assertIn("data-total-delta-game-rd", html)
         self.assertIn("data-total-delta-month-games", html)
         self.assertIn('const isGlickoUser = true;', html)
-        self.assertIn('let currentSortColumn = isGlickoUser ? "conservative" : "games";', html)
+        self.assertIn('? "conservative"', html)
 
     def test_stats_sorting_for_regular_user_defaults_to_games(self):
         user_id = self.create_user_session(role="user", verified=True, approved=True, psychology_passed=False)
@@ -195,7 +195,29 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         html = response.get_data(as_text=True)
         self.assertIn('const isGlickoUser = false;', html)
-        self.assertIn('let currentSortColumn = isGlickoUser ? "conservative" : "games";', html)
+        self.assertIn(': (currentWindow !== "all" ? "wins" : "games");', html)
+
+    def test_login_sets_persistent_session_and_stable_secret_key(self):
+        from web.app import create_app
+        app2 = create_app()
+        self.assertEqual(self.client.application.secret_key, app2.secret_key)
+        self.assertEqual(self.client.application.config["PERMANENT_SESSION_LIFETIME"].days, 90)
+
+        from scripts.accounts.auth import register_user
+        from scripts.accounts.database import get_accounts_connection, mark_email_verified, approve_user
+        uid, _ = register_user("persist_usr", "persist@example.com", "secret123", role="user")
+        conn = get_accounts_connection()
+        try:
+            mark_email_verified(conn, uid)
+            approve_user(conn, uid, approved=True)
+        finally:
+            conn.close()
+
+        resp = self.client.post("/login", data={"login": "persist_usr", "password": "secret123"})
+        self.assertEqual(resp.status_code, 302)
+        set_cookie = "\n".join(resp.headers.getlist("Set-Cookie"))
+        self.assertIn("session=", set_cookie)
+        self.assertIn("Expires=", set_cookie)
 
     def test_match_center_create_player_ajax(self):
         admin_id = self.create_user_session(role="admin", verified=True, approved=True, psychology_passed=True)

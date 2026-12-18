@@ -128,6 +128,7 @@ def login():
         if not user:
             return render_template("login.html", error="Invalid username/email or password."), 401
 
+        session.permanent = True
         session["user_id"] = user["id"]
         session.pop("simulated_tier", None)
 
@@ -166,6 +167,7 @@ def verify_email(token):
         try:
             user = get_user_by_id(conn, user_id)
             if user:
+                session.permanent = True
                 session["user_id"] = user["id"]
                 session.pop("simulated_tier", None)
         finally:
